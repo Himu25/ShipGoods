@@ -254,7 +254,9 @@ router.get("/booking/:id", authenticateToken, async (req, res) => {
   if (!validId(req, res, "id")) return;
 
   try {
-    const booking = await Booking.findById(req.params.id).populate("driverId");
+    const booking = await Booking.findById(req.params.id)
+      .populate("driverId")
+      .populate("vehicleId", "numberPlate model type");
     if (!booking) {
       return res.status(404).json({ message: "Booking not found." });
     }

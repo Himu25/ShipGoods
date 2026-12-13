@@ -470,6 +470,16 @@ body {
   color: #334155;
 }
 
+.sg-call__phone-note {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
 .sg-call__actions {
   display: flex;
   gap: 8px;

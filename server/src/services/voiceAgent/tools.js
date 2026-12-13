@@ -15,7 +15,7 @@ import { FORBIDDEN_HI } from "./guardrails.js";
 export const AGENT_TOOLS = [
   {
     name: "getBookingStatus",
-    description: "Get this booking's current status (pending/accepted/arrived/collected/completed/cancelled) and pickup/destination text.",
+    description: "Get this booking's status (pending/accepted/arrived/collected/completed/cancelled), pickup and drop address, fare in rupees, whether it is paid, pickup-to-drop distance in km and travel time in minutes, and scheduled time. Call it for any question about price, fare, payment, drop location or trip length.",
     parameters: { type: "object", properties: {}, additionalProperties: false },
   },
   {

@@ -113,8 +113,8 @@ export function buildTooFarMessage(distanceKm, direction) {
   return `Driver abhi lagbhag ${distanceKm} km door hai${directionHint} — jab wo paas pahunch jayenge tab main aapko landmark batake dhoondhne mein madad karunga.`;
 }
 
-// Generic "something went wrong" line — used both when Groq's tool-call
-// loop gives up (groqClient.js) and when the /chat endpoint itself
+// Generic "something went wrong" line — used both when the LLM tool-call
+// loop gives up (llmClient.js) and when the /chat endpoint itself
 // throws (controllers/voiceAgent.js), so it's one piece of copy, not two.
 export const GENERIC_TROUBLE_REPLY_HI =
   "Mujhe thodi dikkat ho rahi hai, thodi der mein phir try karein.";

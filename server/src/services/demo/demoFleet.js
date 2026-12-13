@@ -30,13 +30,20 @@ const FILLER_NAMES = [
   "Kavita Negi", "Manoj Gupta", "Ritesh Saini", "Anil Chauhan", "Farhan Ali",
   "Deepa Joshi", "Rakesh Bisht", "Sanjay Pal", "Nisha Verma", "Gopal Das",
 ];
-// The per-customer bot looks like a real driver on the map and in the call.
-const BOT_FIRST_NAMES = [
-  "Mallu", "Kanhaiya", "Suresh", "Ramesh", "Mahesh", "Dinesh", "Raju",
-  "Pappu", "Bablu", "Santosh", "Ganesh", "Mukesh", "Birju", "Chhotu",
+// The per-customer showcase bot gets a name with some swagger, so it stands
+// out from the filler drivers. The first word is what the voice agent says
+// ("Aapke driver Toofan ..."), so each one reads well in Hindi speech.
+// Keep server/sarvam-agent/agent.json's speech_hotwords in step.
+export const BOT_NAMES = [
+  "Toofan Singh Rathore",
+  "Raftaar Raghuvanshi",
+  "Bijli Bhardwaj",
+  "Chetak Chauhan",
+  "Sultan Sarathi",
+  "Shera Shekhawat",
+  "Veer Pratap Rana",
+  "Baadal Bundela",
 ];
-const BOT_SURNAMES = ["Yadav", "Kumar", "Singh", "Prasad", "Lal", "Chauhan", "Pal"];
-const LEGACY_BOT_NAME = "ShipGoods Bot";
 const BOT_PLATE_PREFIX = "DL1CB"; // reads like a Delhi plate, e.g. DL1CB4821
 const MODELS = {
   car: ["Maruti Swift Dzire", "Hyundai i20", "Honda Amaze", "Tata Tiago"],
@@ -47,7 +54,8 @@ const MODELS = {
 const VEHICLE_TYPES = Object.keys(MODELS);
 
 const pick = (list) => list[crypto.randomInt(list.length)];
-export const botName = () => `${pick(BOT_FIRST_NAMES)} ${pick(BOT_SURNAMES)}`;
+export const botName = () => pick(BOT_NAMES);
+const botLicense = (userId) => `SG-PILOT-${String(userId).slice(-6).toUpperCase()}`;
 const randomBetween = (min, max) => min + Math.random() * (max - min);
 
 /** A point `meters` from (lat, lng) on a random bearing. */
@@ -85,9 +93,11 @@ async function uniquePlate(prefix) {
 async function getOrCreateBot(userId, vehicleType, near) {
   const existing = await Driver.findOne({ demo: "bot", demoOwnerId: userId });
   if (existing) {
-    // Bots made before driver names existed get one on their next use.
-    if (existing.name === LEGACY_BOT_NAME) {
+    // Bots from older builds ("ShipGoods Bot", "Mallu Kumar", ...) take
+    // a current showcase name and licence on their next use.
+    if (!BOT_NAMES.includes(existing.name)) {
       existing.name = botName();
+      existing.licenseNumber = botLicense(userId);
       await existing.save();
       await User.updateOne({ driverId: existing._id }, { name: existing.name });
       await Vehicle.updateOne(
@@ -103,7 +113,7 @@ async function getOrCreateBot(userId, vehicleType, near) {
   const name = botName();
   const driver = await Driver.create({
     name,
-    licenseNumber: `DEMO-BOT-${String(userId).slice(-8)}`,
+    licenseNumber: botLicense(userId),
     isAvailable: true,
     adminId,
     demo: "bot",

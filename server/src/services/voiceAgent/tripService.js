@@ -60,6 +60,12 @@ export function getBookingStatus(booking) {
     pickup: booking.srcText,
     destination: booking.destnText,
     isScheduled: booking.isScheduled,
+    scheduledTime: booking.isScheduled ? booking.scheduledTime : undefined,
+    fareRupees: Number.isFinite(Number(booking.price)) ? Math.round(Number(booking.price)) : null,
+    paid: Boolean(booking.paymentId),
+    tripDistanceKm: Number.isFinite(Number(booking.distance)) ? Number(booking.distance) : null,
+    // Stored in seconds (NearByCard sends totalTime * 60).
+    tripMinutes: Number.isFinite(Number(booking.duration)) ? Math.round(Number(booking.duration) / 60) : null,
   };
 }
 

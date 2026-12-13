@@ -4,16 +4,64 @@ import { useSelector } from "react-redux";
 import { useSocket } from "@/context/SocketContext";
 import { useRouter } from "next/navigation";
 import {
-  List,
   Card,
-  Avatar,
   Button,
   Typography,
   Spin,
   message,
   Modal,
 } from "antd";
-import { CarOutlined, LoadingOutlined } from "@ant-design/icons";
+import { CarOutlined, LoadingOutlined, ThunderboltFilled } from "@ant-design/icons";
+
+const capitalize = (text = "") => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** One nearby driver: avatar, name and vehicle on the left, distance on the
+ * right. The customer's showcase bot gets its own colours and badge. */
+const DriverRow = ({ driver, typeLabel }) => {
+  const isBot = driver.demo === "bot";
+  const vehicle = [
+    driver.vehicleDetails?.model,
+    driver.vehicleDetails?.type ? capitalize(driver.vehicleDetails.type) : typeLabel,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const km = Number(driver.dist?.calculated ?? 0);
+
+  return (
+    <li
+      className={`flex items-center gap-3 py-3 ${
+        isBot ? "-mx-3 my-1 rounded-xl border border-violet-200 bg-gradient-to-r from-violet-50 to-indigo-50 px-3" : ""
+      }`}
+    >
+      <div
+        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-base font-bold text-white ${
+          isBot ? "bg-gradient-to-br from-violet-500 to-indigo-600 shadow-md shadow-violet-200" : "bg-blue-600"
+        }`}
+      >
+        {isBot ? <ThunderboltFilled /> : driver.name.charAt(0)}
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate font-semibold text-slate-900">{driver.name}</span>
+          {isBot && (
+            <span className="shrink-0 rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
+              Your pilot
+            </span>
+          )}
+        </div>
+        <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-slate-500">
+          <CarOutlined className="shrink-0" />
+          <span className="truncate">{vehicle}</span>
+        </div>
+      </div>
+
+      <span className="shrink-0 whitespace-nowrap rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
+        {km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(1)} km`}
+      </span>
+    </li>
+  );
+};
 
 const NearByCard = ({
   totalDis,
@@ -79,7 +127,7 @@ const NearByCard = ({
       setRequesting(false);
       if (isDemoBot) {
         message.success({
-          content: `🤖 ${driverName || "Your driver"} accepted your pickup and started moving towards you!`,
+          content: `⚡ ${driverName || "Your driver"} accepted your pickup and is on the way!`,
           duration: 5,
         });
       } else {
@@ -203,36 +251,11 @@ const NearByCard = ({
             <Spin size="large" />
           </div>
         ) : drivers.length > 0 ? (
-          <List
-            itemLayout="horizontal"
-            dataSource={drivers}
-            renderItem={(driver) => (
-              <List.Item
-                actions={[
-                  <Typography.Text key="vehicle">
-                    <CarOutlined />{" "}
-                    {driver.vehicleDetails?.type
-                      ? driver.vehicleDetails.type.charAt(0).toUpperCase() +
-                        driver.vehicleDetails.type.slice(1)
-                      : typeLabel}
-                    {driver.vehicleDetails?.model
-                      ? ` · ${driver.vehicleDetails.model}`
-                      : ""}
-                  </Typography.Text>,
-                ]}
-              >
-                <List.Item.Meta
-                  avatar={
-                    <Avatar size={48} style={{ backgroundColor: "#2563eb" }}>
-                      {driver.name.charAt(0)}
-                    </Avatar>
-                  }
-                  title={driver.demo === "bot" ? `🤖 ${driver.name} (your demo bot)` : driver.name}
-                  description={`${Number(driver.dist?.calculated ?? 0).toFixed(2)} km away`}
-                />
-              </List.Item>
-            )}
-          />
+          <ul className="m-0 p-0 list-none divide-y divide-slate-100">
+            {drivers.map((driver) => (
+              <DriverRow key={driver._id} driver={driver} typeLabel={typeLabel} />
+            ))}
+          </ul>
         ) : (
           <Typography.Text type="secondary">
             No {vehicleType}s found nearby.

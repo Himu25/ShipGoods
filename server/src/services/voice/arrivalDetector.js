@@ -142,11 +142,34 @@ function inAppGreeting({ driverName, vehicleNo, etaMinutes }) {
   }. Kripya apna saman ready rakhiye.`;
 }
 
+/** The in-app ring for a call. Sent on every attempt, next to the Sarvam
+ * phone call when there is one (alsoPhone), so the customer can pick up
+ * in whichever place they notice first. */
+function ringInApp(io, booking, call, { greeting, alsoPhone }) {
+  if (!io) return;
+  const payload = {
+    callId: String(call._id),
+    bookingId: String(booking._id),
+    driverId: String(booking.driverId?._id || ""),
+    distanceM: Math.round(call.triggerDistanceM || 0),
+    callType: "pickup",
+    alsoPhone,
+    message: greeting,
+  };
+  io.to(`user:${booking.userId._id}`).emit("incomingVoiceCall", payload);
+  if (booking.driverId) {
+    io.to(`driver:${booking.driverId._id}`).emit("voiceCallRinging", {
+      ...payload,
+      channel: alsoPhone ? "sarvam" : "in_app",
+    });
+  }
+}
+
 /**
  * Places one attempt for an existing VoiceCall: a real phone call through
- * Sarvam when it's configured and the customer has a number, otherwise
- * (or if Sarvam rejects the request) the in-app ring as a fallback.
- * The call's status must already be "ringing".
+ * Sarvam when it's configured and the customer has a number, and always
+ * the in-app ring too (the only channel when Sarvam is off or rejects the
+ * request). The call's status must already be "ringing".
  */
 async function dialPickupCall(callId, { io, redis, etaMinutes }) {
   const call = await VoiceCall.findById(callId);
@@ -166,6 +189,7 @@ async function dialPickupCall(callId, { io, redis, etaMinutes }) {
     vehicleNo: spokenPlate(booking.vehicleId?.numberPlate),
     etaMinutes: eta,
   };
+  const greeting = inAppGreeting({ ...variables, etaMinutes: eta });
 
   // Only verified numbers are ever rung (see dialNumberFor).
   const { phone, reason } = dialNumberFor(booking.userId?.phone);
@@ -183,40 +207,23 @@ async function dialPickupCall(callId, { io, redis, etaMinutes }) {
         { $set: { channel: "sarvam", sarvamAttemptId: attemptId } }
       );
       console.log(
-        `Pickup call placed via Sarvam: booking=${booking._id} call=${call._id} attempt=${attemptId} retry=${call.retryCount}`
+        `Pickup call placed via Sarvam + in-app: booking=${booking._id} call=${call._id} attempt=${attemptId} retry=${call.retryCount}`
       );
-      if (io && booking.driverId) {
-        io.to(`driver:${booking.driverId._id}`).emit("voiceCallRinging", {
-          callId: String(call._id),
-          bookingId: String(booking._id),
-          channel: "sarvam",
-        });
-      }
+      ringInApp(io, booking, call, { greeting, alsoPhone: true });
       return call;
     } catch (err) {
-      console.error(`Sarvam call failed, using in-app ring: ${err.message}`);
+      console.error(`Sarvam call failed, using in-app ring only: ${err.message}`);
     }
   } else {
     console.warn(
-      `Pickup call for booking ${booking._id} using in-app ring (${
+      `Pickup call for booking ${booking._id} using in-app ring only (${
         !phone ? reason : "Sarvam not configured"
       })`
     );
   }
 
   await VoiceCall.updateOne({ _id: call._id }, { $set: { channel: "in_app" } });
-  const payload = {
-    callId: String(call._id),
-    bookingId: String(booking._id),
-    driverId: String(booking.driverId?._id || ""),
-    distanceM: Math.round(call.triggerDistanceM || 0),
-    callType: "pickup",
-    message: inAppGreeting({ ...variables, etaMinutes: eta }),
-  };
-  if (io) {
-    io.to(`user:${booking.userId._id}`).emit("incomingVoiceCall", payload);
-    if (booking.driverId) io.to(`driver:${booking.driverId._id}`).emit("voiceCallRinging", payload);
-  }
+  ringInApp(io, booking, call, { greeting, alsoPhone: false });
   return call;
 }
 
@@ -404,6 +411,22 @@ export async function handleSarvamCallEnded({ io, redis, payload }) {
   console.log(
     `Sarvam call ended: call=${call._id} status=${payload.status} -> ${status} retry=${call.retryCount}`
   );
+  // The phone went unanswered but the customer took the in-app ring
+  // (answeredAt is set by the in-app chat): that call happened, no retry.
+  if (status === "missed" && call.answeredAt) {
+    return VoiceCall.findByIdAndUpdate(
+      call._id,
+      { $set: { status: "completed", endedReason: "answered_in_app" }, $unset: { nextRetryAt: 1 } },
+      { new: true }
+    );
+  }
+  // Answered on the phone: take the in-app ring down.
+  if (status === "completed" && io) {
+    io.to(`user:${call.userId}`).emit("voiceCallSettled", {
+      callId: String(call._id),
+      reason: "answered_on_phone",
+    });
+  }
   if (status === "missed") scheduleRetry(call, { io, redis });
   return call;
 }

@@ -81,9 +81,20 @@ export default function IncomingCall() {
       }, RING_TIMEOUT_MS);
     };
 
+    // The customer picked up the real phone call: drop the in-app ring.
+    const onSettled = ({ callId } = {}) => {
+      setIncoming((current) => {
+        if (current?.callId !== callId) return current;
+        clearTimeout(ringTimerRef.current);
+        return null;
+      });
+    };
+
     socket.on("incomingVoiceCall", onIncoming);
+    socket.on("voiceCallSettled", onSettled);
     return () => {
       socket.off("incomingVoiceCall", onIncoming);
+      socket.off("voiceCallSettled", onSettled);
       clearTimeout(ringTimerRef.current);
     };
   }, [socket, role]);
@@ -102,6 +113,7 @@ export default function IncomingCall() {
       bookingId: incoming.bookingId,
       callId: incoming.callId,
       greeting: incoming.message,
+      alsoPhone: Boolean(incoming.alsoPhone),
     });
     setIncoming(null);
   };
@@ -141,6 +153,11 @@ export default function IncomingCall() {
             </div>
           </div>
           <p className="sg-call__message">{incoming.message}</p>
+          {incoming.alsoPhone && (
+            <p className="sg-call__phone-note">
+              📞 We&apos;re also calling your phone. Answer here or there, whichever is handier.
+            </p>
+          )}
           <div className="sg-call__actions">
             <button onClick={answer} className="sg-call__answer">
               Answer
@@ -172,6 +189,12 @@ export default function IncomingCall() {
               </svg>
             </button>
           </div>
+
+          {activeCall.alsoPhone && (
+            <p className="sg-call__phone-note">
+              Talking in the app. You can ignore the phone call ringing now.
+            </p>
+          )}
 
           {agent.error && <p className="sg-call__error">{agent.error}</p>}
 

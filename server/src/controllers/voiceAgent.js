@@ -2,14 +2,16 @@ import mongoose from "mongoose";
 import getRedisClient from "../redisClient.js";
 import VoiceCall from "../models/VoiceCall.js";
 import { getIO } from "../services/socketService.js";
-import { runAgentTurn } from "../services/voiceAgent/groqClient.js";
+import { runAgentTurn } from "../services/voiceAgent/llmClient.js";
 import { GENERIC_TROUBLE_REPLY_HI } from "../services/voiceAgent/constants.js";
 
 // Conversation memory per (user, booking), in Redis so it survives a
 // restart, is shared across instances, and expires on its own.
 const sessionKey = (userId, bookingId) => `voiceAgent:session:${userId}:${bookingId}`;
 const SESSION_TTL_SEC = 60 * 60;
-const MAX_HISTORY_TURNS = 20;
+// Last 5 exchanges: enough context for follow-ups, small enough that each
+// request stays cheap and fast.
+const MAX_HISTORY_TURNS = 10;
 const MAX_TEXT_CHARS = 500;
 
 async function loadHistory(redis, key) {
@@ -96,8 +98,15 @@ export const endAgentCall = async (req, res) => {
     if (!mongoose.isValidObjectId(callId)) {
       return res.status(400).json({ message: "callId is required." });
     }
+    // A Sarvam call is closed by its end-of-call webhook (which carries the
+    // phone transcript), even if the customer also talked in the app.
     await VoiceCall.findOneAndUpdate(
-      { _id: callId, userId: req.user.id, status: { $in: ["ringing", "active"] } },
+      {
+        _id: callId,
+        userId: req.user.id,
+        channel: "in_app",
+        status: { $in: ["ringing", "active"] },
+      },
       { status: "completed", endedAt: new Date(), endedReason: "hangup" }
     );
     res.status(200).json({ ok: true });
