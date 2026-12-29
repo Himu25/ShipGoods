@@ -4,7 +4,6 @@ import Providers from "@/store/provider";
 import { Toaster } from "react-hot-toast";
 import localFont from "next/font/local";
 import { SocketProvider } from "@/context/SocketContext";
-import IncomingCall from "@/components/voice/IncomingCall";
 
 const geistSans = localFont({
   src: "./fonts/GeistVF.woff",
@@ -32,7 +31,6 @@ export default function RootLayout({ children }) {
         <Providers>
           <SocketProvider>
             <Toaster position="top-right" />
-            <IncomingCall />
             <Navbar />
             <main className="min-h-[calc(100vh-var(--nav-height))]">
               {children}

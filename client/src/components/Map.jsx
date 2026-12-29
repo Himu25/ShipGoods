@@ -129,7 +129,7 @@ export default function Delivery() {
     setError("");
     try {
       const { data } = await axios.post(api + "booking/create", {
-        distance, duration: Math.round(duration * 60), price: fare.data, vehicleType: type, waitForDriver: !drivers.data.length,
+        quoteToken: fare.data.quoteToken, vehicleType: type, waitForDriver: !drivers.data.length,
         src: { coordinates: pickup.point }, destn: { coordinates: dropoff.point },
         srcText: pickup.text, destnText: dropoff.text, isScheduled: scheduled,
         scheduledTime: scheduled ? new Date(time).toISOString() : undefined,
@@ -140,7 +140,10 @@ export default function Delivery() {
     } catch (err) {
       const status = err.response?.status;
       if (status === 401 || status === 403) setExpired(true);
-      else if (status === 409) {
+      else if (err.response?.data?.code === "fare_expired") {
+        fare.retry();
+        setError("The fare was refreshed. Check it and confirm again.");
+      } else if (status === 409) {
         showReview(false);
         focusAfterChange.current = vehicleOptions;
         drivers.retry();
@@ -159,7 +162,8 @@ export default function Delivery() {
 
   function action() {
     if (signedOut) return ["Log in again", () => { dispatch(logout()); router.replace("/login"); }];
-    if (sending) return ["Requesting pickup…"];
+    if (created) return ["Opening tracking…"];
+    if (sending) return ["Sending request…"];
 
     if (locating && pickup.point) return ["Updating pickup…"];
     if (!pickup.point) return ["Book ride", () => focusAddress(startField)];
@@ -271,12 +275,13 @@ export default function Delivery() {
         </span>}
         {route.data && <div className={s.fare} aria-live="polite">
           <div><strong>Estimated fare</strong><p>{Number(distance)} km · {Math.max(1, Math.round(duration))} min</p></div>
-          <b>{fare.data ? rupees.format(fare.data) : "—"}</b>
+          <b>{fare.data ? rupees.format(fare.data.price) : "—"}</b>
         </div>}
-        {created ? <Link href={created} className={s.primary}>Track booking <FiArrowRight /></Link> :
-          <button key={review ? "review" : "book"} type="button" onClick={handle} disabled={!handle} className={s.primary}>
-            {!handle && <span className={s.spin} />}{label}{handle && <FiArrowRight />}
-          </button>}
+        <button key={review ? "review" : "book"} type="button" onClick={handle} disabled={!handle}
+          aria-busy={!handle} data-sending={sending || !!created} className={s.primary}>
+          {!handle && <span className={s.spin} aria-hidden="true" />}
+          <span aria-live="polite">{label}</span>{handle && <FiArrowRight />}
+        </button>
       </footer>
       {pin && <PinPicker label={pin} onClose={() => setPin("")}
         center={pin === "pickup" ? pickup.point || dropoff.point : dropoff.point || pickup.point}

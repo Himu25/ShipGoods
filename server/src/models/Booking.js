@@ -89,9 +89,24 @@ const bookingSchema = new mongoose.Schema(
       ],
       default: "pending",
     },
+    // Set only after Stripe confirms the money arrived (services/payments.js).
     paymentId: {
       type: String,
     },
+    paymentIntentId: { type: String, select: false },
+    paidAt: Date,
+    paidAmount: Number,
+    cancelledAt: Date,
+    cancelledBy: { type: String, enum: ["customer", "driver"] },
+    // The driver waited and no one came to the pickup.
+    noShow: Boolean,
+    cancelSource: { type: String, enum: ["app", "voice"] },
+    cancellationFee: { type: Number, default: 0 },
+    // Proves on a support call that the caller can open this booking in the
+    // app. Only the customer may ever see it.
+    supportCode: { type: String, select: false },
+    // [lat, lng] as first booked; set the first time the pickup moves.
+    originalPickup: { type: [Number], default: undefined },
     rating: {
       type: Number,
     },
@@ -102,6 +117,7 @@ const bookingSchema = new mongoose.Schema(
 );
 
 bookingSchema.index({ status: 1, vehicleType: 1, createdAt: -1 });
+bookingSchema.index({ userId: 1, createdAt: -1 });
 
 const Booking = mongoose.model("Booking", bookingSchema);
 export default Booking;

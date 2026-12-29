@@ -15,13 +15,14 @@ export default function AddVehicleModal({
     model: "",
     type: "",
     numberPlate: "",
+    capacityKg: "",
   });
   const onVehicleChange = (e) => {
     const { name, value } = e.target;
     setVehicleForm({ ...vehicleForm, [name]: value });
   };
   const closeModal = () => {
-    setVehicleForm({ model: "", type: "", numberPlate: "" });
+    setVehicleForm({ model: "", type: "", numberPlate: "", capacityKg: "" });
     onCloseVehicleModal();
   };
 
@@ -98,6 +99,19 @@ export default function AddVehicleModal({
               value={vehicleForm.numberPlate}
               onChange={onVehicleChange}
               required
+              className="border rounded w-full p-2"
+            />
+          </div>
+          <div className="mb-4">
+            <label className="block text-sm font-medium mb-2" htmlFor="capacityKg">Weight limit in kg (optional)</label>
+            <input
+              id="capacityKg"
+              type="number"
+              min="1"
+              max="50000"
+              name="capacityKg"
+              value={vehicleForm.capacityKg}
+              onChange={onVehicleChange}
               className="border rounded w-full p-2"
             />
           </div>

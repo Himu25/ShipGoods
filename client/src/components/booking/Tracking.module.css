@@ -137,3 +137,9 @@
   .driver { grid-template-columns: auto minmax(0, 1fr); }
   .driver strong { grid-column: 2; justify-self: start; }
 }
+.support { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.support > div { flex: 1 1 200px; }
+.support p { margin: 4px 0 0; font-size: 13px; line-height: 1.45; color: #596b86; }
+.support a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 12px; font-size: 14px; font-weight: 650; color: white; background: #154fea; }
+.support a:hover { background: #103ec8; }
+.code { font: 700 18px monospace; letter-spacing: .18em; color: #102244; }

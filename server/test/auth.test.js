@@ -15,16 +15,18 @@ import bookings from "../src/routes/booking.js";
 import drivers from "../src/routes/driver.js";
 import { publishAvailability, withdrawAvailability } from "../src/services/nearbyDrivers.js";
 import getRedisClient from "../src/redisClient.js";
+import { signQuote } from "../src/services/fare.js";
 
 const dbName = "shipgoods_test_" + randomUUID().replaceAll("-", "");
 const uri = "mongodb://127.0.0.1:27017/" + dbName;
 const password = "test-pass";
 const customer = { name: "Test Customer", password };
 let server, redis, base;
+const quoteToken = (src, destn, vehicleType, price) =>
+  signQuote({ src, destn, vehicleType, price, distanceKm: 9, durationSeconds: 900 });
 
 before(async () => {
   process.env.JWT_SECRET = randomUUID();
-  process.env.VOICE_CALLS_ENABLED = "false";
   process.env.defaultPass = password;
   process.env.REDIS_URL = "redis://127.0.0.1:6379";
   redis = getRedisClient();
@@ -163,10 +165,11 @@ test("vehicle availability, schedule validation and owner-only pending cancellat
     name: "Test driver", licenseNumber: "DL-booking", adminId: owner.id, vehicleId: vehicle.id,
     currentLocation: { type: "Point", coordinates: [77.44, 28.66] },
   });
-  const trip = { src: { coordinates: [28.66, 77.44] }, destn: { coordinates: [28.71, 77.5] }, price: 700, vehicleType: "truck" };
+  const trip = { src: { coordinates: [28.66, 77.44] }, destn: { coordinates: [28.71, 77.5] }, price: 1, vehicleType: "truck",
+    quoteToken: quoteToken([28.66, 77.44], [28.71, 77.5], "truck", 700) };
   const create = (status, fields) => request("/booking/create", status, { ...trip, ...fields }, owner.token);
   await create(400, { isScheduled: true, scheduledTime: "2000-01-01" });
-  await create(409, { vehicleType: "car" });
+  await create(409, { vehicleType: "car", quoteToken: quoteToken([28.66, 77.44], [28.71, 77.5], "car", 700) });
   const nearby = () => request("/nearby-drivers", 200, {
     startLocation: { latitude: 28.66, longitude: 77.44 },
   }, owner.token);
@@ -201,7 +204,10 @@ test("vehicle availability, schedule validation and owner-only pending cancellat
   await Driver.updateOne({ _id: driver.id }, { licenseNumber: "DL-booking" });
   await publishAvailability(driver.id, "second", 28.66, 77.44);
   await create(409, { vehicleType: "car" });
+  await create(409, { quoteToken: "made-up" });
+  await create(409, { destn: { coordinates: [28.72, 77.5] } });
   const { booking } = await create(201, {});
+  assert.equal(booking.price, 700, "the browser's price is ignored");
   assert.equal(booking.vehicleType, "truck");
   const driverToken = jwt.sign({ id: other.id, role: "driver", driverId: driver.id }, process.env.JWT_SECRET);
   const pending = async () => (await request("/booking/pending", 200, undefined, driverToken)).bookings;
@@ -220,7 +226,6 @@ test("vehicle availability, schedule validation and owner-only pending cancellat
   await request("/booking/accept", 409, { bookingId: id }, driverToken);
   await publishAvailability(driver.id, "second", 28.66, 77.44);
   await request("/booking/accept", 200, { bookingId: id }, driverToken);
-  await cancel(id, owner.token, 409);
   assert.equal(await redis.get("driverAssignedToUser:" + driver.id), null);
   await request("/booking/" + id + "/start", 409, {}, driverToken);
   await Booking.findByIdAndUpdate(id, { scheduledTime: new Date(Date.now() - 60000) });
@@ -271,7 +276,7 @@ test("driver GPS controls discovery, live offers, disconnects and active trip ex
 
   const queue = async () => (await request("/booking/create", 201, {
     src: { coordinates: [24.68, 83.06] }, destn: { coordinates: [24.71, 83.08] },
-    price: 500, vehicleType: "truck", waitForDriver: true,
+    vehicleType: "truck", waitForDriver: true, quoteToken: quoteToken([24.68, 83.06], [24.71, 83.08], "truck", 500),
   }, token)).booking;
   const pending = async () => (await request("/booking/pending", 200, undefined, driverToken)).bookings;
   const { default: Booking } = await import("../src/models/Booking.js");
@@ -295,7 +300,7 @@ test("driver GPS controls discovery, live offers, disconnects and active trip ex
   assert.equal(await socket.timeout(3000).emitWithAck("driverReady", startLocation), true);
   const offered = once(socket, "pickupRequested", { signal: AbortSignal.timeout(3000) });
   const { booking } = await request("/booking/create", 201, {
-    src: { coordinates: [24.68, 83.06] }, destn: { coordinates: [24.71, 83.08] }, price: 500, vehicleType: "truck",
+    src: { coordinates: [24.68, 83.06] }, destn: { coordinates: [24.71, 83.08] }, vehicleType: "truck", quoteToken: quoteToken([24.68, 83.06], [24.71, 83.08], "truck", 500),
   }, token);
   assert.equal((await offered)[0]._id, booking._id);
   await request("/booking/accept", 200, { bookingId: booking._id }, driverToken);

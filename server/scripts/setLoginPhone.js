@@ -42,7 +42,7 @@ async function run() {
   try {
     const account = accounts[Number(await rl.question("Account number from the list? ")) - 1];
     if (!account) throw new Error("Invalid account selection.");
-    const phone = loginPhone(await rl.question("Phone number for login and pickup calls? "));
+    const phone = loginPhone(await rl.question("Phone number for login? "));
     if (!phone) throw new Error("Invalid phone number.");
     if (await rl.question(`Link ${phone} to ${account.name}? Type yes to confirm. `) !== "yes") return;
     await link(account, phone);

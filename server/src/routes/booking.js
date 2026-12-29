@@ -12,28 +12,21 @@ import {
   resolveDriverId,
 } from "../middleware/index.js";
 import getRedisClient from "../redisClient.js";
-import { cacheActiveTrip, checkPickupCallOnAccept, clearActiveTrip } from "../services/voice/arrivalDetector.js";
-import { haversineMeters, pickupLatLng } from "../services/voice/geo.js";
+import { cacheActiveTrip, detectArrivalOnAccept } from "../services/activeTrip.js";
+import {
+  BookingError, cancelBooking, cancellationQuote, cancelNoShow, newSupportCode, offerDeadline,
+  offerState, plain, releaseDriver, waitEndsAt,
+} from "../services/bookings.js";
+import { FareError, isLatLng, readQuote } from "../services/fare.js";
+import { haversineMeters, pickupLatLng } from "../services/geo.js";
+import { CALLABLE_STATUSES, offerWindowSeconds } from "../config/policies.js";
 
 const router = express.Router();
 
-// Offers a driver can see: recent and within reach of where they are.
-const PENDING_MAX_AGE_MS = 15 * 60 * 1000;
-
-function offerDeadline(createdAt, scheduledTime) {
-  return new Date(Math.min(
-    createdAt.getTime() + PENDING_MAX_AGE_MS,
-    scheduledTime ? new Date(scheduledTime).getTime() : Infinity
-  ));
-}
-
-// Return a consistent status after the offer window, including for older
-// bookings that predate offerExpiresAt. Keep the booking in the history.
-function presentBooking(booking) {
-  if (booking.status !== "pending") return booking;
-  const deadline = booking.offerExpiresAt || offerDeadline(booking.createdAt, booking.isScheduled && booking.scheduledTime);
-  return { ...booking.toObject(), offerExpiresAt: deadline, status: deadline <= new Date() ? "expired" : "pending" };
-}
+const presentBooking = (booking) => ({
+  ...(booking.toObject ? booking.toObject() : booking),
+  ...offerState(booking),
+});
 
 // Statuses a driver moves a booking through after accepting it.
 const DRIVER_STATUSES = ["arrived", "collected", "completed", "cancelled"];
@@ -43,14 +36,13 @@ const STATUS_TIME_FIELD = {
   completed: "completedTime",
 };
 
-function isLatLng(coords) {
-  return (
-    Array.isArray(coords) &&
-    coords.length === 2 &&
-    coords.every((n) => typeof n === "number" && Number.isFinite(n)) &&
-    Math.abs(coords[0]) <= 90 &&
-    Math.abs(coords[1]) <= 180
-  );
+/** Known business errors keep their message; anything else is a 500. */
+function fail(res, error, fallback) {
+  if (error instanceof BookingError || error instanceof FareError) {
+    return res.status(error.status).json({ code: error.code, message: error.message, ...error.extra });
+  }
+  console.error(fallback, error.message);
+  res.status(500).json({ message: fallback });
 }
 
 function validId(req, res, key) {
@@ -74,7 +66,7 @@ router.get(
         status: "pending",
         $nor: [{ isScheduled: true, scheduledTime: { $lte: new Date() } }],
         $or: [{ vehicleType: { $exists: false } }, { vehicleType: driver?.vehicleId?.type || "" }],
-        createdAt: { $gt: new Date(Date.now() - PENDING_MAX_AGE_MS) },
+        createdAt: { $gt: new Date(Date.now() - offerWindowSeconds() * 1000) },
         offerExpiresAt: { $not: { $lte: new Date() } },
       })
         .sort({ createdAt: -1 })
@@ -107,11 +99,9 @@ router.post(
   authorizeRole("user"),
   async (req, res) => {
     const {
-      distance,
-      duration,
       src,
       destn,
-      price,
+      quoteToken,
       srcText,
       destnText,
       isScheduled,
@@ -123,10 +113,6 @@ router.post(
     if (!isLatLng(src?.coordinates) || !isLatLng(destn?.coordinates)) {
       return res.status(400).json({ message: "src and destn need [lat, lng] coordinates." });
     }
-    if (!Number.isFinite(Number(price)) || Number(price) <= 0) {
-      return res.status(400).json({ message: "A positive price is required." });
-    }
-
     if (isScheduled && !(Date.parse(scheduledTime) > Date.now())) {
       return res.status(400).json({ message: "Choose a future pickup time." });
     }
@@ -135,18 +121,21 @@ router.post(
     }
 
     try {
+      // Price, distance and duration come from our signed quote only.
+      const fare = readQuote(quoteToken, { src: src.coordinates, destn: destn.coordinates, vehicleType });
       const [latitude, longitude] = src.coordinates;
       const drivers = await findNearbyDrivers({ latitude, longitude }, vehicleType);
       if (!drivers.length && req.body.waitForDriver !== true) {
         return res.status(409).json({ message: "No drivers available. Refresh or choose another vehicle." });
       }
       const savedBooking = await Booking.create({
-        distance,
-        duration,
+        distance: fare.distanceKm,
+        duration: fare.durationSeconds,
         src: { type: "Point", coordinates: src.coordinates },
         destn: { type: "Point", coordinates: destn.coordinates },
         userId: req.user.id,
-        price: Number(price),
+        price: fare.price,
+        supportCode: newSupportCode(),
         srcText,
         destnText,
         status: "pending",
@@ -157,34 +146,40 @@ router.post(
       });
 
       const rooms = drivers.map(driver => "offers:" + driver._id);
-      if (rooms.length) getIO()?.to(rooms).emit("pickupRequested", savedBooking);
+      // The support code is the customer's secret; drivers never get it.
+      const { supportCode, ...offer } = savedBooking.toObject();
+      if (rooms.length) getIO()?.to(rooms).emit("pickupRequested", plain(offer));
 
       res.status(201).json({
         message: "Booking added successfully.",
         booking: savedBooking,
       });
     } catch (error) {
-      console.error("Create booking error:", error.message);
-      const status = error.name === "ValidationError" ? 400 : 500;
-      res.status(status).json({ message: "Error adding booking." });
+      if (error.name === "ValidationError") return res.status(400).json({ message: "Error adding booking." });
+      fail(res, error, "Error adding booking.");
     }
   }
 );
 
-// Race safely with driver acceptance. Only one pending-state update wins.
+/** What cancelling would cost right now. */
+router.get("/booking/:id/cancel-quote", authenticateToken, authorizeRole("user"), async (req, res) => {
+  if (!validId(req, res, "id")) return;
+  const booking = await Booking.findOne({ _id: req.params.id, userId: req.user.id }).catch(() => null);
+  if (!booking) return res.status(404).json({ message: "Booking not found." });
+  res.json(cancellationQuote(booking));
+});
+
 router.put("/booking/:id/cancel", authenticateToken, authorizeRole("user"), async (req, res) => {
   if (!validId(req, res, "id")) return;
   try {
-    const booking = await Booking.findOneAndUpdate(
-      { _id: req.params.id, userId: req.user.id, status: "pending", offerExpiresAt: { $not: { $lte: new Date() } } },
-      { status: "cancelled" },
-      { new: true }
-    );
-    if (!booking) return res.status(409).json({ message: "This request is no longer pending." });
-    getIO()?.to("user:" + req.user.id).emit("statusUpdated", { bookingId: booking.id, newStatus: "cancelled" });
+    const booking = await cancelBooking({
+      bookingId: req.params.id,
+      userId: req.user.id,
+      acceptedFee: Number(req.body?.acceptedFee) || 0,
+    });
     res.json({ booking });
-  } catch {
-    res.status(500).json({ message: "Could not cancel pickup. Please try again." });
+  } catch (error) {
+    fail(res, error, "Could not cancel pickup. Please try again.");
   }
 });
 
@@ -225,8 +220,8 @@ async function activateTracking(booking) {
     pickupLng: pickup.lng,
   });
   const io = getIO();
-  if (io) checkPickupCallOnAccept({ io, redis, driverId }).catch(error => {
-    console.error("Pickup call check on accept failed:", error.message);
+  if (io) detectArrivalOnAccept({ io, redis, driverId }).catch(error => {
+    console.error("Arrival check on accept failed:", error.message);
   });
 }
 
@@ -338,6 +333,13 @@ router.get("/bookings", authenticateToken, async (req, res) => {
   }
 });
 
+/** The customer's code for this booking, created on first view for bookings
+ * made before codes existed. */
+async function supportCodeFor(bookingId) {
+  await Booking.updateOne({ _id: bookingId, supportCode: null }, { supportCode: newSupportCode() });
+  return (await Booking.findById(bookingId).select("supportCode").lean())?.supportCode;
+}
+
 router.get("/booking/:id", authenticateToken, async (req, res) => {
   if (!validId(req, res, "id")) return;
 
@@ -361,7 +363,17 @@ router.get("/booking/:id", authenticateToken, async (req, res) => {
       return res.sendStatus(403);
     }
 
-    res.status(200).json({ booking: presentBooking(booking) });
+    const result = presentBooking(booking);
+    if (isOwner) {
+      if (CALLABLE_STATUSES.includes(result.status)) {
+        // The line the customer may call, only while calling is allowed.
+        result.support = { phone: process.env.SARVAM_AGENT_PHONE_NUMBER || null, code: await supportCodeFor(booking._id) };
+      }
+    }
+    if (result.status === "arrived") result.waitEndsAt = new Date(waitEndsAt(booking));
+    // Lets the app count down correctly on a phone whose clock is wrong.
+    result.serverTime = new Date();
+    res.status(200).json({ booking: result });
   } catch (error) {
     console.error("Get booking error:", error.message);
     res.status(500).json({ message: "Error fetching booking." });
@@ -381,8 +393,17 @@ router.put(
     }
 
     try {
+      if (status === "cancelled" && req.body.noShow === true) {
+        const booking = await cancelNoShow({ bookingId: req.params.bookingId, driverId: req.driverId });
+        return res.json({ message: "Booking cancelled.", booking });
+      }
       const updateFields = { status };
+      if (status === "cancelled") Object.assign(updateFields, { cancelledAt: new Date(), cancelledBy: "driver" });
       if (STATUS_TIME_FIELD[status]) updateFields[STATUS_TIME_FIELD[status]] = new Date();
+      // GPS may have marked the arrival already; don't restart the wait.
+      if (status === "arrived" && (await Booking.exists({ _id: req.params.bookingId, status: "arrived", arrivedTime: { $ne: null } }))) {
+        delete updateFields.arrivedTime;
+      }
 
       // Only the driver assigned to the booking can move it along.
       const updatedBooking = await Booking.findOneAndUpdate(
@@ -396,21 +417,14 @@ router.put(
         return res.status(404).json({ message: "Booking not found." });
       }
 
-      if ((!updatedBooking.isScheduled || updatedBooking.startedAt) && (status === "completed" || status === "cancelled")) {
-        const released = await Driver.updateOne(
-          { _id: updatedBooking.driverId, $or: [{ activeBookingId: updatedBooking._id }, { activeBookingId: null }] },
-          { isAvailable: true, $unset: { activeBookingId: 1, availableUntil: 1, availabilitySocketId: 1 } }
-        );
-        if (released.matchedCount) await clearActiveTrip(getRedisClient(), updatedBooking.driverId);
-      }
+      if (status === "completed" || status === "cancelled") await releaseDriver(updatedBooking);
 
       res.status(200).json({
         message: "Booking status updated successfully.",
         booking: updatedBooking,
       });
     } catch (error) {
-      console.error("Update status error:", error.message);
-      res.status(500).json({ message: "Server error while updating booking status." });
+      fail(res, error, "Server error while updating booking status.");
     }
   }
 );
@@ -437,33 +451,6 @@ router.put("/booking/:bookingId/rate", authenticateToken, async (req, res) => {
   } catch (error) {
     console.error("Rate booking error:", error.message);
     res.status(500).json({ error: "Failed to update rating" });
-  }
-});
-
-router.put("/booking/:bookingId/payment", authenticateToken, async (req, res) => {
-  if (!validId(req, res, "bookingId")) return;
-  const { paymentId } = req.body;
-  if (!paymentId || typeof paymentId !== "string") {
-    return res.status(400).json({ message: "paymentId is required" });
-  }
-
-  try {
-    const result = await Booking.findOneAndUpdate(
-      { _id: req.params.bookingId, userId: req.user.id },
-      { paymentId },
-      { new: true }
-    );
-
-    if (!result) {
-      return res.status(404).json({ message: "Booking not found" });
-    }
-
-    res.status(200).json({
-      message: "Payment ID updated successfully",
-    });
-  } catch (error) {
-    console.error("Payment id error:", error.message);
-    res.status(500).json({ message: "Error updating paymentId" });
   }
 });
 

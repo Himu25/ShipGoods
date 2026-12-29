@@ -281,6 +281,8 @@
   box-shadow: 0 6px 14px #154fea26;
 }
 .primary:hover { background: #103ec8; }
+.layout .primary[data-sending=true] { opacity: 1; cursor: progress; }
+.primary[data-sending=true] .spin { width: 20px; height: 20px; border-width: 2.5px; border-color: #ffffff59; border-top-color: white; }
 .primary svg { font-size: 20px; }
 .nextStep { color: var(--sub); font-size: 14px; font-weight: 540; }
 .fare { flex-direction: column-reverse; gap: 0; align-items: flex-start; }

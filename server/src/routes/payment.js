@@ -1,45 +1,44 @@
 import express from "express";
 import mongoose from "mongoose";
-import Stripe from "stripe";
 import Booking from "../models/Booking.js";
 import { authenticateToken } from "../middleware/index.js";
+import { PaymentError, preparePayment, recordPayment } from "../services/payments.js";
 
 const router = express.Router();
 
-// Created on first use: env is loaded by then, and a missing key fails the
-// request rather than the whole server at import time.
-let stripe;
-const getStripe = () => (stripe ||= new Stripe(process.env.STRIPE_SECRET_KEY));
+async function ownBooking(id, userId) {
+  if (!mongoose.isValidObjectId(id)) throw new PaymentError("invalid_booking", "bookingId is required", 400);
+  const booking = await Booking.findOne({ _id: id, userId }).select("+paymentIntentId");
+  if (!booking) throw new PaymentError("not_found", "Booking not found", 404);
+  return booking;
+}
+
+function fail(res, error) {
+  if (error instanceof PaymentError) {
+    return res.status(error.status).json({ code: error.code, message: error.message });
+  }
+  console.error("Payment error:", error.message);
+  res.status(500).json({ message: "Payment failed" });
+}
 
 router.post("/create-payment-intent", authenticateToken, async (req, res) => {
-  const { bookingId } = req.body;
-  if (!mongoose.isValidObjectId(bookingId)) {
-    return res.status(400).json({ error: "bookingId is required" });
-  }
-
   try {
-    // The amount comes from the stored booking, never from the client.
-    const booking = await Booking.findOne({ _id: bookingId, userId: req.user.id })
-      .select("price")
-      .lean();
-    if (!booking || !(booking.price > 0)) {
-      return res.status(404).json({ error: "Booking not found" });
-    }
-
-    const paymentIntent = await getStripe().paymentIntents.create({
-      amount: Math.round(booking.price * 100), // paise
-      currency: "inr",
-      metadata: { bookingId: String(bookingId) },
-    });
-
-    res.json({
-      clientSecret: paymentIntent.client_secret,
-    });
+    res.json(await preparePayment(await ownBooking(req.body.bookingId, req.user.id)));
   } catch (error) {
-    console.error("Error creating payment intent:", error.message);
-    res.status(500).json({
-      error: "Payment failed",
-    });
+    fail(res, error);
+  }
+});
+
+router.put("/booking/:bookingId/payment", authenticateToken, async (req, res) => {
+  const { paymentId } = req.body;
+  if (!paymentId || typeof paymentId !== "string") {
+    return res.status(400).json({ message: "paymentId is required" });
+  }
+  try {
+    await recordPayment(await ownBooking(req.params.bookingId, req.user.id), paymentId);
+    res.json({ message: "Payment confirmed" });
+  } catch (error) {
+    fail(res, error);
   }
 });
 

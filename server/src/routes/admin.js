@@ -30,6 +30,10 @@ router.post(
       .optional()
       .isMongoId()
       .withMessage("Driver ID must be a valid ObjectId"),
+    body("capacityKg")
+      .optional({ values: "falsy" })
+      .isFloat({ min: 1, max: 50000 })
+      .withMessage("Capacity must be between 1 and 50000 kg"),
     body("imageUrl")
       .optional()
       .isURL()
@@ -42,7 +46,7 @@ router.post(
     }
 
     try {
-      const { type, numberPlate, model, driverId, imageUrl } = req.body;
+      const { type, numberPlate, model, driverId, imageUrl, capacityKg } = req.body;
       const adminId = req.user.id;
 
       if (driverId && !(await Driver.exists({ _id: driverId, adminId }))) {
@@ -61,6 +65,7 @@ router.post(
         adminId,
         driverId,
         imageUrl,
+        capacityKg: capacityKg || undefined,
       });
 
       await vehicle.save();
@@ -181,7 +186,10 @@ router.put(
   authorizeRole("admin"),
   async (req, res) => {
     const { id } = req.params;
-    const { model, type, numberPlate, driverId } = req.body;
+    const { model, type, numberPlate, driverId, capacityKg } = req.body;
+    if (capacityKg && !(Number(capacityKg) >= 1 && Number(capacityKg) <= 50000)) {
+      return res.status(400).json({ message: "Capacity must be between 1 and 50000 kg" });
+    }
 
     try {
       const vehicle = await Vehicle.findOne({ _id: id, adminId: req.user.id });
@@ -199,6 +207,7 @@ router.put(
       vehicle.type = type;
       vehicle.numberPlate = numberPlate;
       vehicle.driverId = driverId;
+      if (capacityKg !== undefined) vehicle.capacityKg = capacityKg || undefined;
       await vehicle.save();
 
       // If driver is changed, update both old and new drivers

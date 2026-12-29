@@ -15,8 +15,7 @@ const userSchema = new mongoose.Schema({
     lowercase: true,
     trim: true,
   },
-  // E.164 (+91XXXXXXXXXX). Used for the pre-pickup Sarvam call;
-  // VOICE_TEST_NUMBER overrides it while testing.
+  // E.164 (+91XXXXXXXXXX).
   phone: {
     type: String,
     trim: true,
@@ -24,7 +23,7 @@ const userSchema = new mongoose.Schema({
       return this.phoneLogin;
     },
   },
-  // Old pickup contacts and voice-test fixtures are not login credentials.
+  // Contact numbers saved before phone login existed are not login credentials.
   phoneLogin: { type: Boolean, default: false },
   password: {
     type: String,

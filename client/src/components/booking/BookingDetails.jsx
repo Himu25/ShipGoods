@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useState, useEffect } from "react";
 import axios from "axios";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -11,10 +11,11 @@ import { useStripe, useElements, CardElement } from "@stripe/react-stripe-js";
 import RatingComponent from "./RateBookings";
 import { ClockCircleOutlined } from "@ant-design/icons";
 import moment from "moment";
-import Cookies from "js-cookie";
+import toast from "react-hot-toast";
 import RouteStops from "../delivery/RouteStops";
 import { VehicleArt, vehicles } from "../delivery/Vehicle";
-import { FiChevronLeft } from "react-icons/fi";
+import { FiChevronLeft, FiPhoneCall } from "react-icons/fi";
+import Countdown from "./Countdown";
 import s from "./Tracking.module.css";
 
 const DriverTracking = dynamic(() => import("./DriverTracking"), {
@@ -62,6 +63,21 @@ const Stat = ({ label, value, accent }) => (
   </div>
 );
 
+/** Shown only between a driver accepting and the goods being collected; the
+ * server refuses calls outside that window too. */
+const SupportCard = ({ phone, code }) => (
+  <section className={s.card} aria-label="Call support">
+    <div className={s.support}>
+      <div>
+        <h2>Need help with this trip?</h2>
+        <p>Ask for the driver’s location, cancel, or move the pickup up to 2 km. Call from your registered number.</p>
+      </div>
+      <a href={"tel:" + phone}><FiPhoneCall aria-hidden="true" /> Call support</a>
+    </div>
+    <div className={s.license}><span>Support code, if the agent asks</span><strong className={s.code}>{code}</strong></div>
+  </section>
+);
+
 const DriverCard = ({ driver, vehicle }) => {
   return (
     <section className={s.card} aria-label="Your driver">
@@ -82,7 +98,9 @@ const BookingPage = ({ booking }) => {
   const [currentBooking, setCurrentBooking] = useState(booking);
   const [isPaymentModalVisible, setPaymentModalVisible] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [isPaymentCompleted, setPaymentCompleted] = useState(booking.paymentId);
+  const [isPaymentCompleted, setPaymentCompleted] = useState(Boolean(booking.paidAt));
+  const [paymentError, setPaymentError] = useState("");
+  const [clockOffset, setClockOffset] = useState(0);
   const [cancelling, setCancelling] = useState(false);
   const [requestError, setRequestError] = useState("");
   const bookingUrl = process.env.NEXT_PUBLIC_API_BASE_URL + "/api/booking/" + booking._id;
@@ -94,6 +112,26 @@ const BookingPage = ({ booking }) => {
   const awaitingStart = currentBooking.isScheduled && !currentBooking.startedAt && currentBooking.status === "accepted";
   const expired = currentBooking.status === "expired";
   const isCancelled = currentBooking.status === "cancelled";
+  const fee = currentBooking.cancellationFee || 0;
+  const cancellable = ["pending", "accepted", "arrived"].includes(currentBooking.status);
+  const waitMs = Date.parse(currentBooking.waitEndsAt) - Date.now() - clockOffset;
+
+  const show = useCallback((latest) => {
+    setClockOffset(Date.parse(latest.serverTime) - Date.now());
+    setCurrentBooking(latest);
+  }, []);
+  const refresh = useCallback(async () => {
+    try {
+      const { data } = await axios.get(bookingUrl, { timeout: 8000 });
+      show(data.booking);
+      setRequestError("");
+    } catch {
+      setRequestError("Couldn’t refresh the booking. Please reload the page.");
+    }
+  }, [bookingUrl, show]);
+  // The page itself may come from the router cache, so load it fresh once.
+  useEffect(() => { refresh(); }, [refresh]);
+
   useEffect(() => {
     if (!socket) return;
 
@@ -106,15 +144,23 @@ const BookingPage = ({ booking }) => {
           status: data.newStatus,
           startedAt: data.startedAt || prevBooking.startedAt,
         }));
+        refresh(); // timers, fee and the support line depend on the full booking
       }
+    };
+    const handlePickupChange = (data) => {
+      if (data.bookingId !== booking._id) return;
+      refresh();
+      toast.success("Pickup changed to " + data.srcText);
     };
 
     socket.on("statusUpdated", handleStatusUpdate);
+    socket.on("pickupChanged", handlePickupChange);
 
     return () => {
       socket.off("statusUpdated", handleStatusUpdate);
+      socket.off("pickupChanged", handlePickupChange);
     };
-  }, [booking._id, socket]);
+  }, [booking._id, booking.userId, refresh, socket]);
 
   // Acceptance can happen between the create response and mounting this
   // screen, or during a socket reconnect. Reconcile with the saved booking.
@@ -124,8 +170,8 @@ const BookingPage = ({ booking }) => {
     async function sync() {
       try {
         const { data } = await axios.get(bookingUrl, { signal: controller.signal, timeout: 6000 });
-        if (data.booking.status !== "pending") setCurrentBooking(data.booking);
-        else setRequestError("");
+        show(data.booking);
+        setRequestError("");
       } catch {
         if (!controller.signal.aborted) setRequestError("Couldn’t refresh the booking. Retrying…");
       }
@@ -139,13 +185,21 @@ const BookingPage = ({ booking }) => {
       clearInterval(interval);
       socket?.off("bookingAccepted", accepted);
     };
-  }, [currentBooking.status, bookingUrl, booking._id, socket]);
+  }, [currentBooking.status, bookingUrl, booking._id, show, socket]);
 
   async function cancelPickup() {
     setCancelling(true);
+    setRequestError("");
     try {
-      const { data } = await axios.put(bookingUrl + "/cancel", {}, { timeout: 10000 });
-      setCurrentBooking(data.booking);
+      const { data: quote } = await axios.get(bookingUrl + "/cancel-quote", { timeout: 10000 });
+      if (!quote.allowed) {
+        await refresh();
+        setRequestError(quote.message);
+        return;
+      }
+      if (currentBooking.status !== "pending" && !(await confirmCancel(quote.fee))) return;
+      const { data } = await axios.put(bookingUrl + "/cancel", { acceptedFee: quote.fee }, { timeout: 10000 });
+      setCurrentBooking((previous) => ({ ...previous, ...data.booking, driverId: previous.driverId, vehicleId: previous.vehicleId }));
     } catch (err) {
       setRequestError(err.response?.data?.message || "Couldn’t cancel. Please try again.");
     } finally {
@@ -153,60 +207,44 @@ const BookingPage = ({ booking }) => {
     }
   }
 
-  const handlePayment = async () => {
-    if (!stripe || !elements) {
-      return;
-    }
-
-    const cardElement = elements.getElement(CardElement);
-
-    if (!cardElement) {
-      return;
-    }
-
-    setLoading(true);
-
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/create-payment-intent`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${Cookies.get("token")}`,
-        },
-        // The server charges the booking's stored price.
-        body: JSON.stringify({ bookingId: currentBooking._id }),
-      }
-    );
-
-    const { clientSecret } = await response.json();
-
-    const result = await stripe.confirmCardPayment(clientSecret, {
-      payment_method: {
-        card: cardElement,
-        billing_details: {
-          name: "Customer Name",
-        },
-      },
+  const confirmCancel = (fee) => new Promise((resolve) => {
+    Modal.confirm({
+      title: "Cancel this booking?",
+      content: fee
+        ? `The driver has arrived and waited, so a ₹${fee} cancellation fee applies.`
+        : "Your driver has already accepted. Cancelling now is free.",
+      okText: fee ? `Cancel and pay ₹${fee}` : "Cancel booking",
+      okButtonProps: { danger: true },
+      cancelText: "Keep booking",
+      onOk: () => resolve(true),
+      onCancel: () => resolve(false),
     });
+  });
 
-    setLoading(false);
+  const paid = () => {
+    setPaymentModalVisible(false);
+    setPaymentCompleted(true);
+  };
 
-    if (result.error) {
-    } else if (result.paymentIntent.status === "succeeded") {
-      setPaymentModalVisible(false);
-      setPaymentCompleted(true);
-      await fetch(
-        `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/booking/${currentBooking._id}/payment`,
-        {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${Cookies.get("token")}`,
-          },
-          body: JSON.stringify({ paymentId: result.paymentIntent.id }),
-        }
-      );
+  const handlePayment = async () => {
+    const cardElement = elements?.getElement(CardElement);
+    if (!stripe || !cardElement) return;
+    const apiUrl = process.env.NEXT_PUBLIC_API_BASE_URL + "/api";
+    setLoading(true);
+    setPaymentError("");
+    try {
+      // The server decides the amount, and says so if it was already paid.
+      const { data } = await axios.post(apiUrl + "/create-payment-intent", { bookingId: currentBooking._id }, { timeout: 15000 });
+      if (data.alreadyPaid) return paid();
+      const result = await stripe.confirmCardPayment(data.clientSecret, { payment_method: { card: cardElement } });
+      if (result.error) return setPaymentError(result.error.message);
+      await axios.put(`${apiUrl}/booking/${currentBooking._id}/payment`, { paymentId: result.paymentIntent.id }, { timeout: 15000 });
+      paid();
+    } catch (err) {
+      // Safe to press again: the server recognises a payment that went through.
+      setPaymentError(err.response?.data?.message || "Couldn’t confirm the payment. Please try again.");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -240,11 +278,18 @@ const BookingPage = ({ booking }) => {
           className={s.result}
           status="info"
           title={expired ? "No driver accepted in time" : "Booking cancelled"}
-          extra={
+          subTitle={expired ? "Nothing was charged. Please try again."
+            : fee > 0 ? `${currentBooking.noShow ? "The driver waited but no one came to the pickup. " : ""}Cancellation fee: ₹${fee}` : undefined}
+          extra={[
+            fee > 0 && (
+              <Button type="primary" key="pay" disabled={isPaymentCompleted} onClick={() => setPaymentModalVisible(true)}>
+                {isPaymentCompleted ? "Fee paid" : `Pay ₹${fee} fee`}
+              </Button>
+            ),
             <Button onClick={() => router.push("/")} key="buy">
               Book Again
-            </Button>
-          }
+            </Button>,
+          ]}
         />
       );
     }
@@ -298,11 +343,23 @@ const BookingPage = ({ booking }) => {
           </div>
           <Progress status={currentBooking.status} />
           {currentBooking.status === "pending" && (
+            <Countdown endsAt={currentBooking.offerExpiresAt} clockOffset={clockOffset} onEnd={refresh} label="Time left to find a driver">
+              <strong>Finding a driver near you</strong>
+              <p>Nearby drivers have 5 minutes to accept. You won’t be charged if no one does.</p>
+            </Countdown>
+          )}
+          {currentBooking.status === "arrived" && waitMs > 0 && (
+            <Countdown endsAt={currentBooking.waitEndsAt} clockOffset={clockOffset} onEnd={refresh} label="Driver waiting time left">
+              <strong>Your driver is waiting</strong>
+              <p>Please meet them at the pickup. After this time a fee applies if the booking is cancelled.</p>
+            </Countdown>
+          )}
+          {cancellable && (
             <>
               {requestError && <p role="alert" className="mt-3 text-sm text-red-700">{requestError}</p>}
               <div className={s.actions}>
                 <Link href="/user/bookings"><FiChevronLeft aria-hidden="true" /> My bookings</Link>
-                <Button danger loading={cancelling} onClick={cancelPickup}>Cancel request</Button>
+                <Button danger loading={cancelling} onClick={cancelPickup}>{currentBooking.status === "pending" ? "Cancel request" : "Cancel booking"}</Button>
               </div>
             </>
           )}
@@ -310,6 +367,9 @@ const BookingPage = ({ booking }) => {
 
         {currentBooking.driverId && (
           <DriverCard driver={currentBooking.driverId} vehicle={currentBooking.vehicleId} />
+        )}
+        {["accepted", "arrived"].includes(currentBooking.status) && currentBooking.support?.phone && (
+          <SupportCard {...currentBooking.support} />
         )}
         <section className={s.card}>
           <div className={s.header}>
@@ -359,6 +419,7 @@ const BookingPage = ({ booking }) => {
             <CardElement />
           </div>
         </div>
+        {paymentError && <p role="alert" className="mt-3 text-sm text-red-700">{paymentError}</p>}
       </Modal>
     </div>
   );

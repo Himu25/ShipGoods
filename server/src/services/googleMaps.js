@@ -4,6 +4,7 @@
 
 const ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes";
 const PLACES_NEARBY_URL = "https://places.googleapis.com/v1/places:searchNearby";
+const PLACES_TEXT_URL = "https://places.googleapis.com/v1/places:searchText";
 const GEOCODE_URL = "https://maps.googleapis.com/maps/api/geocode/json";
 
 const apiKey = () => process.env.GOOGLE_MAPS_API_KEY || process.env.GOOGLE_API_KEY;
@@ -50,7 +51,7 @@ export async function fetchGoogleTrafficRoute(originLat, originLng, destLat, des
   try {
     const res = await fetch(ROUTES_URL, {
       method: "POST",
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(4000),
       headers: {
         "Content-Type": "application/json",
         "X-Goog-Api-Key": key,
@@ -122,7 +123,7 @@ export async function reverseGeocodeArea(lat, lng) {
 
   try {
     const url = `${GEOCODE_URL}?latlng=${lat},${lng}&language=en&region=in&key=${encodeURIComponent(key)}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
     const data = await res.json();
     if (data.status !== "OK" || !Array.isArray(data.results)) {
       if (data.status && data.status !== "ZERO_RESULTS") {
@@ -177,7 +178,7 @@ export async function fetchNearbyLandmarks(lat, lng, maxResults = 8) {
   try {
     const res = await fetch(PLACES_NEARBY_URL, {
       method: "POST",
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(4000),
       headers: {
         "Content-Type": "application/json",
         "X-Goog-Api-Key": key,
@@ -206,5 +207,53 @@ export async function fetchNearbyLandmarks(lat, lng, maxResults = 8) {
   } catch (err) {
     console.error("Google Places API error:", err.message);
     return [];
+  }
+}
+
+export const mapsConfigured = () => Boolean(apiKey());
+
+/**
+ * Places matching what a caller said ("Gole Market metro gate 2"), best
+ * first. `near` ({lat, lng, radius}) only biases the ranking. Returns null
+ * when the search itself failed, [] when it found nothing.
+ */
+export async function searchPlaces(text, near) {
+  const key = apiKey();
+  if (!key) return null;
+  try {
+    const res = await fetch(PLACES_TEXT_URL, {
+      method: "POST",
+      signal: AbortSignal.timeout(4000),
+      headers: {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": key,
+        "X-Goog-FieldMask": "places.displayName,places.formattedAddress,places.location",
+      },
+      body: JSON.stringify({
+        textQuery: text,
+        regionCode: "IN",
+        languageCode: "en",
+        pageSize: 5,
+        ...(near && {
+          locationBias: { circle: { center: { latitude: near.lat, longitude: near.lng }, radius: near.radius } },
+        }),
+      }),
+    });
+    if (!res.ok) {
+      console.error("Google Text Search failed:", res.status, await res.text().catch(() => ""));
+      return null;
+    }
+    const data = await res.json();
+    return (data.places || [])
+      .filter((p) => Number.isFinite(p.location?.latitude) && Number.isFinite(p.location?.longitude))
+      .map((p) => ({
+        name: p.displayName?.text || "",
+        address: p.formattedAddress || "",
+        lat: p.location.latitude,
+        lng: p.location.longitude,
+      }));
+  } catch (err) {
+    console.error("Google Text Search error:", err.message);
+    return null;
   }
 }

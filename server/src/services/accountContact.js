@@ -1,7 +1,15 @@
-import { normalizePhone } from "./sarvam/outbound.js";
+/** Bare 10-digit Indian numbers become +91XXXXXXXXXX; anything else must
+ * already be E.164. Returns null if it can't be a dialable number. */
+export function normalizePhone(raw) {
+  const digits = String(raw || "").replace(/[^\d+]/g, "");
+  if (/^\+\d{10,15}$/.test(digits)) return digits;
+  if (/^\d{10}$/.test(digits)) return `+91${digits}`;
+  if (/^91\d{10}$/.test(digits)) return `+${digits}`;
+  return null;
+}
 
 // Accept Indian national numbers or an international number with a + prefix.
-// Check the original input before the dialer strips punctuation.
+// Check the original input before normalizing strips punctuation.
 export function loginPhone(value) {
   if (typeof value !== "string" || !/^\+?[0-9][0-9 ()-]*$/.test(value.trim())) return null;
   const phone = normalizePhone(value);

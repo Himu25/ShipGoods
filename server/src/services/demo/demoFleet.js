@@ -7,7 +7,7 @@ import Booking from "../../models/Booking.js";
 import Driver from "../../models/Driver.js";
 import User from "../../models/User.js";
 import Vehicle from "../../models/Vehicle.js";
-import { haversineMeters } from "../voice/geo.js";
+import { haversineMeters } from "../geo.js";
 import { finishBotTrip, isBotDriving } from "./botDriver.js";
 
 export const isDemoMode = () => process.env.DEMO_MODE === "true";
@@ -31,9 +31,7 @@ const FILLER_NAMES = [
   "Deepa Joshi", "Rakesh Bisht", "Sanjay Pal", "Nisha Verma", "Gopal Das",
 ];
 // The per-customer showcase bot gets a name with some swagger, so it stands
-// out from the filler drivers. The first word is what the voice agent says
-// ("Aapke driver Toofan ..."), so each one reads well in Hindi speech.
-// Keep server/sarvam-agent/agent.json's speech_hotwords in step.
+// out from the filler drivers.
 export const BOT_NAMES = [
   "Toofan Singh Rathore",
   "Raftaar Raghuvanshi",

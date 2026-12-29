@@ -142,7 +142,7 @@ const AuthForm = () => {
           <h1 id="auth-title">{isLogin ? "Welcome back" : "Create your account"}</h1>
           <div className={styles.feedback} id="auth-feedback">
             <p className={styles.subtitle} aria-hidden={Boolean(error || signupSuccess)}>
-              {isLogin ? "Log in to book and track deliveries." : "We’ll use your number for pickup calls."}
+              {isLogin ? "Log in to book and track deliveries." : "You’ll use your number to log in."}
             </p>
             {error && <p role="alert" className={styles.error}>{error.message}</p>}
             {signupSuccess && (

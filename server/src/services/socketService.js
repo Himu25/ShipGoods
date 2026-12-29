@@ -6,11 +6,7 @@ import { publishAvailability, withdrawAvailability } from "./nearbyDrivers.js";
 import Driver from "../models/Driver.js";
 import Booking from "../models/Booking.js";
 import User from "../models/User.js";
-import {
-  maybeTriggerArrivalCall,
-  markCallDeclined,
-  markCallMissed,
-} from "./voice/arrivalDetector.js";
+import { detectArrival } from "./activeTrip.js";
 
 let io;
 
@@ -174,22 +170,6 @@ const initializeSocket = (server, redisClient, corsOrigin = "*") => {
       }
     });
 
-    socket.on("voiceCallDeclined", async ({ callId } = {}) => {
-      try {
-        await markCallDeclined(callId, socket.data.userId);
-      } catch (error) {
-        console.error("voiceCallDeclined:", error.message);
-      }
-    });
-
-    socket.on("voiceCallMissed", async ({ callId } = {}) => {
-      try {
-        await markCallMissed(callId, { io, redis: redisClient, userId: socket.data.userId });
-      } catch (error) {
-        console.error("voiceCallMissed:", error.message);
-      }
-    });
-
     // Relays a status the driver already saved via REST; the rider is
     // taken from the booking, not from the payload.
     socket.on("updateBookingStatus", async ({ bookingId, newStatus } = {}) => {
@@ -275,7 +255,7 @@ const initializeSocket = (server, redisClient, corsOrigin = "*") => {
           io.to(`user:${userId}`).emit("locationUpdate", locationPayload);
         }
 
-        maybeTriggerArrivalCall({
+        detectArrival({
           io,
           redis: redisClient,
           driverId,

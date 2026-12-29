@@ -5,12 +5,12 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "nodemon src/index.js",
-    "test-call": "node scripts/testCall.js"
+    "test": "node --test test/*.test.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "description": "ShipGoods API: bookings, live driver tracking (Socket.IO + Redis), Sarvam pickup calls",
+  "description": "ShipGoods API: bookings and live driver tracking (Socket.IO + Redis)",
   "type": "module",
   "dependencies": {
     "@socket.io/redis-adapter": "^8.3.0",

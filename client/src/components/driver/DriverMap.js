@@ -5,6 +5,7 @@ import { Steps, Button, message, Popconfirm } from "antd";
 import axios from "axios";
 import { useRouter } from "next/navigation";
 import { io } from "socket.io-client";
+import Countdown from "../booking/Countdown";
 import BaseMap from "../map/BaseMap";
 import { RemainingRoute, SmoothMarker, useRoadRoute } from "../map/LiveLayers";
 import { bearingDegrees } from "@/utils/geo";
@@ -33,6 +34,9 @@ const DriverMap = ({ booking, token }) => {
   const [currentLocation, setCurrentLocation] = useState(null);
   const [loading, setLoading] = useState(false);
   const [rerouteTick, setRerouteTick] = useState(0);
+  const [waitEndsAt, setWaitEndsAt] = useState(booking.waitEndsAt);
+  const [waitOver, setWaitOver] = useState(false);
+  const [clockOffset, setClockOffset] = useState(0);
   const router = useRouter();
   const socketRef = useRef(null);
   const carPosRef = useRef(null);
@@ -53,17 +57,41 @@ const DriverMap = ({ booking, token }) => {
     socket.on("connect", () => {
       socket.emit("driverConnected", booking.driverId._id);
     });
-    socket.on("statusUpdated", ({ bookingId, newStatus }) => {
+    socket.on("statusUpdated", ({ bookingId, newStatus, cancelledBy }) => {
       if (String(bookingId) === String(booking._id) && newStatus) {
+        if (newStatus === "cancelled" && cancelledBy === "customer") {
+          message.warning("The customer cancelled this booking.", 8);
+          router.push("/driver/jobs");
+          return;
+        }
         const idx = validStatuses.indexOf(newStatus);
         if (idx >= 0) setCurrentStatus(idx);
       }
     });
-    socket.on("userPickupUpdate", (payload) => {
-      if (payload?.text) message.info(payload.text);
+    // The customer moved the pickup, or left a message, through support.
+    socket.on("pickupChanged", ({ bookingId, src, srcText }) => {
+      if (String(bookingId) !== String(booking._id)) return;
+      setPickupLocation({ lat: src.coordinates[0], lng: src.coordinates[1] });
+      setRerouteTick((n) => n + 1);
+      message.warning(`Pickup changed to ${srcText}`, 10);
+    });
+    socket.on("customerMessage", ({ bookingId, text }) => {
+      if (String(bookingId) === String(booking._id)) message.info(text, 10);
     });
     return () => socket.disconnect();
-  }, [booking.driverId, token]);
+  }, [booking._id, booking.driverId, token]);
+
+  // Once arrived, the server says when the customer's 5 minutes are up.
+  const arrived = validStatuses[currentStatus] === "arrived";
+  useEffect(() => {
+    if (!arrived) return;
+    axios.get(`${process.env.NEXT_PUBLIC_API_BASE_URL}/api/booking/${booking._id}`)
+      .then(({ data }) => {
+        setClockOffset(Date.parse(data.booking.serverTime) - Date.now());
+        setWaitEndsAt(data.booking.waitEndsAt);
+      })
+      .catch(() => message.error("Couldn’t load the waiting time. Reload the page."));
+  }, [arrived, booking._id]);
 
   useEffect(() => {
     if (!booking) return;
@@ -137,11 +165,11 @@ const DriverMap = ({ booking, token }) => {
     }
   };
 
-  const cancelBooking = async () => {
+  const cancelBooking = async (noShow = false) => {
     try {
       await axios.put(
         `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/booking/update-status/${booking._id}`,
-        { status: "cancelled" }
+        { status: "cancelled", noShow }
       );
       socketRef.current?.emit("updateBookingStatus", {
         bookingId: booking._id,
@@ -152,7 +180,7 @@ const DriverMap = ({ booking, token }) => {
       message.success("Booking cancelled successfully!");
       router.push("/driver/jobs");
     } catch (error) {
-      message.error("Error canceling the booking");
+      message.error(error.response?.data?.message || "Error canceling the booking");
     }
   };
 
@@ -218,10 +246,25 @@ const DriverMap = ({ booking, token }) => {
           {buttonLabel}
         </Button>
 
+        {arrived && waitEndsAt && (
+          <>
+            <Countdown endsAt={waitEndsAt} clockOffset={clockOffset} onEnd={() => setWaitOver(true)} label="Waiting time left">
+              <strong>{waitOver ? "Waiting time is over" : "Waiting for the customer"}</strong>
+              <p>If no one responds within 5 minutes, you can close this trip.</p>
+            </Countdown>
+            {waitOver && (
+              <Popconfirm title="No one responded at the pickup?" description="The customer is charged the cancellation fee."
+                onConfirm={() => cancelBooking(true)} okText="Yes, close trip" cancelText="No">
+                <Button className="mt-2" danger type="primary">Customer not responding</Button>
+              </Popconfirm>
+            )}
+          </>
+        )}
+
         {currentStatus < collectedIndex && (
           <Popconfirm
             title="Are you sure you want to cancel this booking?"
-            onConfirm={cancelBooking}
+            onConfirm={() => cancelBooking()}
             okText="Yes"
             cancelText="No"
           >

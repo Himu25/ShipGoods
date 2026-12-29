@@ -18,6 +18,8 @@ const vehicleSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    // Most weight it may carry; a default by type is used when unset.
+    capacityKg: { type: Number, min: 1, max: 50000 },
     adminId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

@@ -1,4 +1,4 @@
-// Ready-to-speak Hindi for the pickup call, so the voice agent reads a
+// Ready-to-speak Hindi for phone calls, so the voice agent reads a
 // natural phrase instead of improvising ("D, L, ek, C, ek, do..." or
 // "ek kilometre teen sau meter" both sounded robotic on calls).
 

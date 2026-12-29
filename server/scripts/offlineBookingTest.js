@@ -17,7 +17,6 @@ import getRedisClient from "../src/redisClient.js";
 if (process.env.NODE_ENV === "production") throw new Error("Local testing only.");
 const dbName = "shipgoods_sandbox_" + randomUUID().replaceAll("-", "");
 process.env.JWT_SECRET = randomUUID();
-process.env.VOICE_CALLS_ENABLED = "false";
 process.env.REDIS_URL = "redis://127.0.0.1:6379";
 process.env.WEATHER_API_KEY = "";
 const origin = "http://127.0.0.1:3011";
@@ -60,7 +59,7 @@ for (let i = 1; i <= offsets.length; i++) {
 
 initializeSocket(server, redis, origin);
 server.listen(3010, "127.0.0.1", () => {
-  console.log("Local test API ready. Voice and payments disabled.");
+  console.log("Local test API ready. Payments disabled.");
   console.log("Customer", customer.phone, "Drivers +12025550171 through +12025550175");
   console.log("Local test password", password);
 });

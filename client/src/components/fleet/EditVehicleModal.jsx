@@ -14,6 +14,7 @@ const EditVehicleModal = ({
     type: "",
     numberPlate: "",
     driverId: "",
+    capacityKg: "",
   });
   const [drivers, setDrivers] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -25,6 +26,7 @@ const EditVehicleModal = ({
         type: vehicle.type,
         numberPlate: vehicle.numberPlate,
         driverId: vehicle.driverId ? vehicle.driverId._id : "",
+        capacityKg: vehicle.capacityKg || "",
       });
     }
     fetchDrivers();
@@ -142,6 +144,19 @@ const EditVehicleModal = ({
                 </option>
               ))}
             </select>
+          </div>
+          <div className="mb-4">
+            <label className="block text-sm font-medium mb-2" htmlFor="capacityKg">Weight limit in kg (optional)</label>
+            <input
+              id="capacityKg"
+              type="number"
+              min="1"
+              max="50000"
+              name="capacityKg"
+              value={formData.capacityKg}
+              onChange={handleInputChange}
+              className="border rounded w-full p-2"
+            />
           </div>
           <div className="flex justify-end">
             <button

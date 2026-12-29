@@ -9,8 +9,8 @@ import Booking from "../../models/Booking.js";
 import Driver from "../../models/Driver.js";
 import User from "../../models/User.js";
 import getRedisClient from "../../redisClient.js";
-import { clearActiveTrip } from "../voice/arrivalDetector.js";
-import { bearingDegrees, haversineMeters, pickupLatLng } from "../voice/geo.js";
+import { clearActiveTrip } from "../activeTrip.js";
+import { bearingDegrees, haversineMeters, pickupLatLng } from "../geo.js";
 
 const OSRM = "https://router.project-osrm.org/route/v1/driving";
 const ACCEPT_DELAY_MS = 5000; // lets a real driver accept first

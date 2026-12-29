@@ -23,15 +23,17 @@ async function road({ pickup, dropoff }, signal) {
   return route;
 }
 
-async function quote({ pickup, dropoff, type, distance, duration }, signal) {
+// The server measures and prices the trip; its signed quote is sent back when
+// booking.
+async function quote({ pickup, dropoff, type }, signal) {
   const { data } = await axios.post(api + "get-price", {
     src: { lat: pickup[0], lng: pickup[1] },
     dest: { lat: dropoff[0], lng: dropoff[1] },
-    vehicleType: type, distance, estimatedTime: duration,
+    vehicleType: type,
   }, { signal });
-  const price = Number(data?.data?.price);
-  if (!Number.isFinite(price) || price <= 0) throw new Error();
-  return price;
+  const { price, quoteToken } = data?.data || {};
+  if (!(price > 0) || !quoteToken) throw new Error();
+  return { price, quoteToken };
 }
 
 // Each response belongs to one exact set of inputs. Changing an address
@@ -96,6 +98,6 @@ export function useDelivery(pickup, dropoff, type) {
   const route = useRequest(road, pickup && dropoff && !same && { pickup, dropoff });
   const distance = route.data?.distanceKm.toFixed(2);
   const duration = route.data?.durationMin.toFixed(2);
-  const fare = useRequest(quote, route.data && { pickup, dropoff, distance, duration, type });
+  const fare = useRequest(quote, route.data && { pickup, dropoff, type });
   return { drivers, route, fare, same, distance, duration };
 }

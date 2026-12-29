@@ -16,11 +16,7 @@ services:
         sync: false
       - key: JWT_SECRET
         generateValue: true
-      - key: SARVAM_TOOL_SECRET
-        generateValue: true
       - key: CORS_ORIGIN
-        sync: false
-      - key: PUBLIC_BASE_URL
         sync: false
       - key: defaultPass
         sync: false
@@ -28,14 +24,16 @@ services:
         sync: false
       - key: WEATHER_API_KEY
         sync: false
-      - key: VOICE_CALLS_ENABLED
-        value: "false"
-      # Live traffic, ETA, area names and landmarks for the pickup call
-      # (Routes, Geocoding and Places APIs); without it ETA uses OSRM.
+      # Inbound support calls; see server/voice-agent/README.md.
       - key: GOOGLE_MAPS_API_KEY
         sync: false
-      # Numbers verified (OTP) in Sarvam; those customers are called directly.
-      - key: VOICE_ALLOWED_NUMBERS
+      - key: VOICE_START_SECRET
+        generateValue: true
+      - key: SARVAM_WEBHOOK_SECRET
+        sync: false
+      - key: SARVAM_AGENT_PHONE_NUMBER
+        sync: false
+      - key: SUPPORT_PHONE_NUMBER
         sync: false
       - key: DEMO_MODE
         value: "false"
