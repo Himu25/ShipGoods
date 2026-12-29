@@ -64,7 +64,9 @@ function BookingCard({ booking }) {
     booking.isScheduled && !booking.startedAt && status === "accepted";
   const [label, tone] = scheduled
     ? ["Scheduled", "active"]
-    : states[status] || ["Unknown", "past"];
+    : booking.demo && status === "cancelled"
+      ? ["Demo", "past"]
+      : states[status] || ["Unknown", "past"];
   const tracking = isActive(booking) && !scheduled;
   const action = tracking ? "Track booking" : "View details";
   const metrics = [

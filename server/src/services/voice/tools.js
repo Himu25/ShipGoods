@@ -31,6 +31,7 @@ const ACTIONS_PER_DAY = 5;
 const yes = (message, extra) => ({ ok: true, message, ...extra });
 const no = (code, message, extra) => ({ ok: false, code, message, ...extra });
 
+const minutes = (n) => `${n} minute${n === 1 ? "" : "s"}`;
 const rupees = (n) => `₹${Math.round(n)}`;
 const list = (parts) => parts.filter(Boolean).join(" ");
 const cleanText = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -101,10 +102,10 @@ async function tripStatus({ booking, redis }) {
   if (!eta.available) return yes(`${who} The live location isn't available right now, so don't give an arrival time.`);
   return yes(list([
     who,
-    `Reaches the ${eta.headingTo} in about ${eta.etaMinutes} minutes, around ${eta.arrivalTime}.`,
+    `Reaches the ${eta.headingTo} in about ${minutes(eta.etaMinutes)}. Say the minutes; only if they ask for the clock time, it is ${eta.arrivalTime}.`,
     `Distance left: ${(eta.remainingMeters / 1000).toFixed(1)} km; in Hindi say "${spokenDistance(eta.remainingMeters)}".`,
     eta.liveTraffic
-      ? `Traffic is ${eta.trafficCondition}${eta.delayMinutes ? `, adding about ${eta.delayMinutes} minutes` : ""}${eta.via ? `, via ${eta.via}` : ""}.`
+      ? `Traffic is ${eta.trafficCondition}${eta.delayMinutes ? `, adding about ${minutes(eta.delayMinutes)}` : ""}${eta.via ? `, via ${eta.via}` : ""}.`
       : "Live traffic isn't available, so this is an estimate from usual road speeds.",
   ]));
 }
@@ -177,10 +178,22 @@ const digitsOf = (value) => String(value ?? "")
   .replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x0966))
   .replace(/\D/g, "");
 
+// A request made before the code was given is kept, so the agent goes back and
+// checks it instead of making up a place or a fare.
+const waitingKey = (call) => `voice:waiting:${call._id}`;
+async function nextStep(redis, call) {
+  const raw = await redis.getdel(waitingKey(call));
+  const waiting = raw && JSON.parse(raw);
+  const todo = waiting?.name === "cancel_quote" ? "Now call cancel_quote."
+    : waiting?.name === "pickup_quote" ? `Now call pickup_quote with address "${waiting.address}".`
+      : "To cancel, call cancel_quote. To move the pickup, get the new place and call pickup_quote.";
+  return `${todo} Nothing has been checked yet, so say no place, distance, fare or fee until that tool answers.`;
+}
+
 async function verifyCode({ call, redis }, { code }) {
-  if (call.verifiedAt) return yes("Already verified. Continue.");
+  if (call.verifiedAt) return yes(`Already verified. ${await nextStep(redis, call)}`);
   const digits = digitsOf(code);
-  if (digits.length !== 4) return no("bad_format", "The support code has 4 digits. Ask the customer to read it from the booking screen in the app.");
+  if (digits.length !== 4) return no("bad_format", "The support code has 4 digits. Ask the customer to say them slowly, one by one.");
   const key = `voice:codeTries:${call.userId}`;
   const tries = await redis.incr(key);
   if (tries === 1) await redis.expire(key, 3600);
@@ -190,7 +203,7 @@ async function verifyCode({ call, redis }, { code }) {
   await redis.del(key);
   await InboundCall.updateOne({ _id: call._id }, { verifiedAt: new Date() });
   call.verifiedAt = new Date();
-  return yes("Verified. Continue with the request.");
+  return yes(`Verified. ${await nextStep(redis, call)}`);
 }
 
 // --- Quote, then confirm ---------------------------------------------------
@@ -203,7 +216,7 @@ const saveQuote = (redis, call, action, quote) =>
 
 async function takeQuote(redis, call, action) {
   const raw = await redis.get(quoteKey(call, action));
-  if (!raw) return { error: no("no_quote", `Nothing is waiting to be confirmed, or it expired. Call ${action}_quote again and read out the result.`) };
+  if (!raw) return { error: no("no_quote", `Not done: this was never checked, or the check expired. Call ${action}_quote now with what the customer already said, read out the result and ask again. Don't ask them to repeat it, and don't call it a technical problem.`) };
   if (Date.now() - JSON.parse(raw).at < MIN_THINK_MS) {
     return { error: no("ask_first", "Read the details to the customer, stop, and wait for a clear yes before confirming.") };
   }
@@ -319,6 +332,7 @@ async function prepareTransfer({ call, booking, io }, { target }) {
   if (target !== "driver") return no("bad_target", "target must be driver or support.");
   if (!booking) return no("choose_booking", "Ask which booking this is about, using list_bookings.");
   if (!onTheMove(booking)) return noDriverYet(booking);
+  if (booking.demo) return no("demo_driver", "This is a demo trip with a pretend driver, who has no phone. Say so honestly. Everything else on this call works.");
   const driver = await User.findOne({ driverId: booking.driverId._id, role: "driver" }).select("phone").lean();
   if (E164.test(driver?.phone || "")) return connect(driver.phone, "the driver");
   const asked = await tellDriver(io, booking, "Customer asked you to call them.");
@@ -342,12 +356,13 @@ async function requestCallback({ call }, { reason }) {
 
 // `booking`: needs a chosen booking. `verified`: needs the support code too.
 // `live`: refused once the chosen booking is past collection.
+// `afterCancel`: still answers when the booking was cancelled, e.g. on this call.
 export const TOOLS = {
   list_bookings: { run: listBookings },
   select_booking: { run: selectBooking },
   trip_status: { run: tripStatus, booking: true },
   driver_location: { run: driverLocation, booking: true },
-  booking_details: { run: bookingDetails, booking: true },
+  booking_details: { run: bookingDetails, booking: true, afterCancel: true },
   message_driver: { run: messageDriver, booking: true },
   policy_answer: { run: policyAnswer },
   verify_code: { run: verifyCode, booking: true },
@@ -361,7 +376,7 @@ export const TOOLS = {
 
 const switchedOff = (name) => String(process.env.VOICE_DISABLED_TOOLS || "").split(",").some((t) => t.trim() === name);
 
-async function guard(tool, name, call) {
+async function guard(tool, name, call, args, redis) {
   if (switchedOff(name)) return no("switched_off", "This isn't available by phone right now. Offer a callback.");
   if (call.toolCalls.length >= MAX_TOOL_CALLS) return no("call_limit", "Too many requests on this call. Offer a callback and close the call.");
   if (call.blocked || !call.userId) return no("not_allowed", "This caller can't use the support line right now. Say goodbye and end the call.");
@@ -372,6 +387,9 @@ async function guard(tool, name, call) {
       : no("no_bookings", "This customer has no active booking.");
   }
   if (tool.verified && !call.verifiedAt) {
+    if (name.endsWith("_quote")) {
+      await redis.set(waitingKey(call), JSON.stringify({ name, address: cleanText(args.address, 200) }), "EX", 600);
+    }
     return no("not_verified", "Not verified yet. Ask for the 4-digit support code shown on the booking screen in the app, then call verify_code.");
   }
   return null;
@@ -387,7 +405,7 @@ export async function runTool({ name, args = {}, call, redis, io }) {
   const started = Date.now();
   let result;
   try {
-    result = await guard(tool, name, call);
+    result = await guard(tool, name, call, args, redis);
     if (!result) {
       // Always reloaded, and always by owner.
       const booking = mongoose.isValidObjectId(call.bookingId) && call.userId
@@ -395,7 +413,8 @@ export async function runTool({ name, args = {}, call, redis, io }) {
         : null;
       result = tool.booking && !booking ? no("no_bookings", "That booking could not be found.")
         // The driver may collect the goods while the customer is talking.
-        : (tool.booking || tool.live) && booking && !CALLABLE_STATUSES.includes(booking.status)
+        : (tool.booking || tool.live) && booking && !CALLABLE_STATUSES.includes(booking.status) &&
+            !(tool.afterCancel && booking.status === "cancelled")
           ? no("line_closed", `This can't be done by phone any more: ${statusWords(booking)}. The app shows everything from here. Say goodbye and end the call.`)
         : await tool.run({ call, booking, redis, io }, args);
     }

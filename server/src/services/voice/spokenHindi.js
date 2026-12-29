@@ -71,7 +71,8 @@ export function spokenDistance(meters) {
   if (meters < 150) return "सौ मीटर से भी कम";
   if (meters < 950) return `${hindiNumber(Math.round(meters / 100))} सौ मीटर`;
 
-  const quarters = Math.round(meters / 250);
+  // From the same 0.1 km figure the agent sees, so 2.9 km is "तीन", not "पौने तीन".
+  const quarters = Math.round((Math.round(meters / 100) * 100) / 250);
   const whole = Math.floor(quarters / 4);
   const rest = quarters % 4;
   if (rest === 0) return `${hindiNumber(whole)} किलोमीटर`;

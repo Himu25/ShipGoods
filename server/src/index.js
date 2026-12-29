@@ -16,6 +16,7 @@ import paymentRoute from "./routes/payment.js";
 import supportRoutes from "./routes/support.js";
 import voiceInboundRoutes, { WEBHOOK_PATH } from "./routes/voiceInbound.js";
 import { getIO, initializeSocket } from "./services/socketService.js";
+import { endInterruptedDemos } from "./services/demoDriver.js";
 import getRedisClient from "./redisClient.js";
 
 const REQUIRED_ENV = ["MONGO_URI", "REDIS_URL", "JWT_SECRET"];
@@ -93,6 +94,8 @@ const startServer = async () => {
     console.error("MongoDB connection error:", error.message);
     process.exit(1);
   }
+
+  await endInterruptedDemos().catch((error) => console.error("Demo cleanup failed:", error.message));
 
   const PORT = process.env.PORT || 3000;
   server.listen(PORT, () => {

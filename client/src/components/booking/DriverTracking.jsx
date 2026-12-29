@@ -96,6 +96,8 @@ const DriverTracking = ({ booking }) => {
       if (typeof location?.latitude !== "number" || typeof location?.longitude !== "number") {
         return;
       }
+      // A customer with two trips gets both drivers' positions.
+      if (location.driverId && location.driverId !== driverId) return;
 
       // Record "we heard something" before the jitter filter below can
       // bail out early — a stationary driver still counts as live signal,

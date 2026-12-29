@@ -17,6 +17,7 @@ import {
   BookingError, cancelBooking, cancellationQuote, cancelNoShow, newSupportCode, offerDeadline,
   offerState, plain, releaseDriver, waitEndsAt,
 } from "../services/bookings.js";
+import { createDemoDriver, deleteDemoDriver, endDemo, runDemo } from "../services/demoDriver.js";
 import { FareError, isLatLng, readQuote } from "../services/fare.js";
 import { haversineMeters, pickupLatLng } from "../services/geo.js";
 import { CALLABLE_STATUSES, offerWindowSeconds } from "../config/policies.js";
@@ -247,6 +248,49 @@ async function claimTrip(driverFilter, bookingFilter, changes) {
   }
 }
 
+// Notify from the committed booking, even if the driver's jobs screen
+// disconnects as it navigates to the trip map.
+async function announceAccepted(booking, driver) {
+  getIO()?.to("user:" + booking.userId).emit("bookingAccepted", {
+    bookingId: booking.id, driverId: String(driver._id), driverName: driver.name,
+  });
+  if (!booking.isScheduled) await activateTracking(booking);
+}
+
+/** The customer asked to see a demo: a pretend driver takes this request. */
+router.post("/booking/:id/demo-driver", authenticateToken, authorizeRole("user"), async (req, res) => {
+  if (!validId(req, res, "id")) return;
+  const filter = { _id: req.params.id, userId: req.user.id, status: "pending" };
+  let demo, booking;
+  try {
+    const request = await Booking.findOne({ _id: req.params.id, userId: req.user.id });
+    if (!request) return res.status(404).json({ message: "Booking not found." });
+    if (offerState(request).status !== "pending" || request.isScheduled) {
+      return res.status(409).json({ message: "A demo can only start while we are finding a driver." });
+    }
+    if (await Booking.exists({ userId: req.user.id, demo: true, status: { $in: ["accepted", "arrived"] } })) {
+      return res.status(409).json({ message: "You already have a demo running. Finish or cancel it first." });
+    }
+    demo = await createDemoDriver(request);
+    booking = await claimTrip(
+      { _id: demo.driver._id },
+      { ...filter, offerExpiresAt: { $not: { $lte: new Date() } } },
+      { driverId: demo.driver._id, vehicleId: demo.driver.vehicleId, status: "accepted", demo: true }
+    );
+    if (!booking) {
+      await deleteDemoDriver(demo.driver._id);
+      return res.status(409).json({ message: "This request just changed. Please check it again." });
+    }
+    await announceAccepted(booking, demo.driver);
+    void runDemo(booking._id, demo); // cleans up after itself
+    res.json({ message: "Demo driver assigned.", driverName: demo.driver.name });
+  } catch (error) {
+    if (booking) await endDemo(booking._id, demo.driver._id).catch(() => {});
+    else if (demo) await deleteDemoDriver(demo.driver._id).catch(() => {});
+    fail(res, error, "Couldn't start the demo. Please try again.");
+  }
+});
+
 router.post("/booking/:id/start", authenticateToken, requireDriver, async (req, res) => {
   if (!validId(req, res, "id")) return;
   try {
@@ -302,13 +346,7 @@ router.post("/booking/accept", authenticateToken, requireDriver, async (req, res
       : await claimTrip({ _id: driverId, vehicleId: driver.vehicleId._id, ...takingOffers() }, filter, changes);
     if (!updatedBooking) return res.status(409).json({ message: "This offer is no longer available." });
 
-    // Notify from the committed booking, even if the driver's jobs screen
-    // disconnects as it navigates to the trip map.
-    const io = getIO();
-    io?.to("user:" + updatedBooking.userId).emit("bookingAccepted", {
-      bookingId, driverId, driverName: driver.name,
-    });
-    if (!updatedBooking.isScheduled) await activateTracking(updatedBooking);
+    await announceAccepted(updatedBooking, driver);
 
     res.status(200).json({
       message: "Booking accepted successfully.",

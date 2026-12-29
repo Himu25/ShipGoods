@@ -8,7 +8,7 @@ const LENGTH = 2 * Math.PI * RADIUS;
 
 /** A ring counting down to `endsAt`. `clockOffset` is server time minus this
  * device's time, so a phone with a wrong clock still shows the right value. */
-export default function Countdown({ endsAt, totalSeconds = 300, clockOffset = 0, onEnd, label, children }) {
+export default function Countdown({ endsAt, totalSeconds = 300, clockOffset = 0, onEnd, label, compact = false, children }) {
   const [now, setNow] = useState(null); // set after mount: server HTML has no clock
   const finish = useRef(onEnd);
   finish.current = onEnd;
@@ -34,6 +34,14 @@ export default function Countdown({ endsAt, totalSeconds = 300, clockOffset = 0,
   if (!Number.isFinite(end)) return null;
   const left = now === null ? totalSeconds : Math.max(0, Math.ceil((end - now) / 1000));
   const time = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+  if (compact) {
+    return (
+      <div className={s.compact} data-low={left <= 60}>
+        <span>{children}</span>
+        <strong role="timer" aria-label={`${label}: ${time}`}>{now === null ? "–:––" : time}</strong>
+      </div>
+    );
+  }
   return (
     <div className={s.row} data-low={left <= 60}>
       <div className={s.ring} role="timer" aria-label={`${label}: ${time}`}>

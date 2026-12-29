@@ -15,10 +15,10 @@ export default async function Page() {
     // Keep contact information and support credentials out of the list payload.
     const summaries = bookings.map(({
       _id, vehicleType, status, createdAt, srcText, destnText, price, distance,
-      duration, isScheduled, scheduledTime, startedAt, offerExpiresAt,
+      duration, isScheduled, scheduledTime, startedAt, offerExpiresAt, demo,
     }) => ({
       _id, vehicleType, status, createdAt, srcText, destnText, price, distance,
-      duration, isScheduled, scheduledTime, startedAt, offerExpiresAt,
+      duration, isScheduled, scheduledTime, startedAt, offerExpiresAt, demo,
     }));
     return <Bookings bookings={summaries} serverTime={Date.now()} />;
   } catch (error) {

@@ -11,3 +11,18 @@
 .row[data-low=true] circle:first-child { stroke: #ffe0c2; }
 @media (prefers-reduced-motion: reduce) { .ring circle + circle { transition: none; } }
 @media (max-width: 370px), (max-width: 900px) and (max-height: 740px) { .ring { width: 66px; height: 66px; } .ring span { font-size: 15px; } .row { gap: 10px; padding: 11px; } }
+.compact {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  background: #e8f1ff;
+  color: #1649bb;
+  font-size: 13px;
+  font-weight: 550;
+}
+.compact strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+.compact[data-low=true] { background: #fff1de; color: #923e09; }

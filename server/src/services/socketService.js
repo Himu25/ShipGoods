@@ -238,6 +238,7 @@ const initializeSocket = (server, redisClient, corsOrigin = "*") => {
 
       try {
         const locationPayload = {
+          driverId,
           latitude,
           longitude,
           heading: typeof heading === "number" ? heading : 0,

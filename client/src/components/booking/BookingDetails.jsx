@@ -14,7 +14,7 @@ import moment from "moment";
 import toast from "react-hot-toast";
 import RouteStops from "../delivery/RouteStops";
 import { VehicleArt, vehicles } from "../delivery/Vehicle";
-import { FiChevronLeft, FiPhoneCall, FiChevronDown } from "react-icons/fi";
+import { FiChevronLeft, FiPhoneCall, FiChevronDown, FiFileText, FiClock, FiNavigation, FiCheck } from "react-icons/fi";
 import Countdown from "./Countdown";
 import s from "./Tracking.module.css";
 
@@ -32,7 +32,7 @@ const STATUS_LABEL = {
   expired: "Request expired",
   accepted: "Driver on the way",
   arrived: "Driver has arrived",
-  collected: "Goods in transit",
+  collected: "Out for delivery",
   completed: "Delivered",
   cancelled: "Cancelled",
 };
@@ -42,34 +42,61 @@ const stages = [
   ["collected", "Picked up"], ["completed", "Delivered"],
 ];
 
-function Progress({ status }) {
+const guidance = {
+  pending: "No charge if the request expires.",
+  accepted: "Get your goods ready for pickup.",
+  arrived: "Meet your driver at pickup.",
+  collected: "Your goods are on the way to drop-off.",
+};
+
+// The same vehicle artwork as booking, with a small streetscape behind it.
+function StatusArt({ type }) {
+  if (!vehicles[type]) return null;
+  return (
+    <svg className={s.art} viewBox="0 0 132 76" aria-hidden="true">
+      <circle cx="103" cy="21" r="12" fill="#ffcd7b" />
+      <path fill="#dbe9ff" d="M8 64V38h14V25h14v20h8V16h6v-5h8v5h6v16h16v-8h14v22h9V32h15v32Z" />
+      <path fill="#c4dafb" d="M17 64V51h12V38h14v8h10v-5h13V30h13v18h9V36h11v15h13V40h9v24Z" />
+      <path stroke="#f6fbff" strokeWidth="3" strokeDasharray="3 4" d="M49 21v16m8-16v16m11-1v13m6-13v13m41-4v15" />
+      <path stroke="#99c0f5" strokeWidth="2" strokeLinecap="round" d="M2 65h126M19 72h18m55 0h10" />
+      <g transform="translate(24 24)"><VehicleArt type={type} /></g>
+    </svg>
+  );
+}
+
+function Timeline({ status }) {
   const current = stages.findIndex(([key]) => key === status);
   if (current < 0) return null;
   return (
-    <ol className={s.progress} aria-label="Delivery progress">
+    <ol className={s.timeline} aria-label="Delivery stages">
       {stages.map(([key, label], index) => (
         <li key={key} aria-current={index === current ? "step" : undefined} data-done={index <= current}>
-          <span aria-hidden="true" />{label}
+          <span aria-hidden="true">{index < current && <FiCheck />}</span>{label}
         </li>
       ))}
     </ol>
   );
 }
 
-const Stat = ({ label, value, accent }) => (
-  <div>
-    <dt>{label}</dt>
-    <dd className={accent ? "text-blue-700" : "text-slate-900"}>{value}</dd>
-  </div>
-);
+function revealTrip(event) {
+  const details = event.currentTarget;
+  if (details.open) {
+    details.scrollIntoView({
+      block: "nearest",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
+  }
+}
 
 function Support({ phone, code }) {
   return (
-    <div className={s.support}>
+    <div className={s.support} role="group" aria-label="Booking support">
       {code && (
         <div>
           <span>Support code</span>
-          <strong aria-label={String(code).split("").join(" ")}>{code}</strong>
+          <strong aria-label={String(code).split("").join(" ")}>
+            {String(code).split("").map((digit, index) => <span key={index}>{digit}</span>)}
+          </strong>
         </div>
       )}
       <a href={"tel:" + phone}><FiPhoneCall aria-hidden="true" /> Call support</a>
@@ -77,15 +104,20 @@ function Support({ phone, code }) {
   );
 }
 
-function Driver({ driver, vehicle }) {
+function Driver({ driver, vehicle, type }) {
+  const names = driver.name?.trim().split(/\s+/) || [];
+  const initials = (names[0]?.charAt(0) || "") + (names.length > 1 ? names.at(-1).charAt(0) : "");
   return (
     <div className={s.driver}>
-      <span className={s.avatar} aria-hidden="true">{driver.name?.charAt(0)}</span>
+      <span className={s.avatar} aria-hidden="true">{initials.toUpperCase() || "D"}</span>
       <div>
-        <h2>{driver.name || "Your driver"}</h2>
-        {vehicle?.model && <p>{vehicle.model}</p>}
+        <h2>
+          {driver.name || "Your driver"}
+          {driver.demo && <span className={s.demoTag}>Demo</span>}
+        </h2>
+        <p>{vehicle?.model || vehicles[type] || "Your driver"}</p>
       </div>
-      {vehicle?.numberPlate && <strong>{vehicle.numberPlate}</strong>}
+      {vehicle?.numberPlate && <strong aria-label={"Number plate " + vehicle.numberPlate}>{vehicle.numberPlate}</strong>}
     </div>
   );
 }
@@ -99,6 +131,7 @@ const BookingPage = ({ booking }) => {
   const [clockOffset, setClockOffset] = useState(0);
   const [cancelling, setCancelling] = useState(false);
   const [requestError, setRequestError] = useState("");
+  const [startingDemo, setStartingDemo] = useState(false);
   const bookingUrl = process.env.NEXT_PUBLIC_API_BASE_URL + "/api/booking/" + booking._id;
   const stripe = useStripe();
   const elements = useElements();
@@ -108,6 +141,9 @@ const BookingPage = ({ booking }) => {
   const awaitingStart = currentBooking.isScheduled && !currentBooking.startedAt && currentBooking.status === "accepted";
   const expired = currentBooking.status === "expired";
   const isCancelled = currentBooking.status === "cancelled";
+  const isDemo = Boolean(currentBooking.demo);
+  // Nobody cancelled it: the demo driver reached the pickup and left.
+  const demoFinished = isDemo && isCancelled && !currentBooking.cancelledBy;
   const fee = currentBooking.cancellationFee || 0;
   const cancellable = ["pending", "accepted", "arrived"].includes(currentBooking.status);
   const waitMs = Date.parse(currentBooking.waitEndsAt) - Date.now() - clockOffset;
@@ -203,12 +239,26 @@ const BookingPage = ({ booking }) => {
     }
   }
 
+  async function startDemo() {
+    setStartingDemo(true);
+    setRequestError("");
+    try {
+      await axios.post(bookingUrl + "/demo-driver", {}, { timeout: 20000 });
+      await refresh();
+    } catch (err) {
+      await refresh(); // a real driver may have accepted meanwhile
+      setRequestError(err.response?.data?.message || "Couldn’t start the demo. Please try again.");
+    } finally {
+      setStartingDemo(false);
+    }
+  }
+
   const confirmCancel = (fee) => new Promise((resolve) => {
     Modal.confirm({
       title: "Cancel this booking?",
       content: fee
         ? `The driver has arrived and waited, so a ₹${fee} cancellation fee applies.`
-        : "Your driver has already accepted. Cancelling now is free.",
+        : isDemo ? "This ends the demo. It’s free." : "Your driver has already accepted. Cancelling now is free.",
       okText: fee ? `Cancel and pay ₹${fee}` : "Cancel booking",
       okButtonProps: { danger: true },
       cancelText: "Keep booking",
@@ -264,6 +314,18 @@ const BookingPage = ({ booking }) => {
               Go to Home
             </Button>
           }
+        />
+      );
+    }
+
+    if (demoFinished) {
+      return (
+        <Result
+          className={s.result}
+          status="success"
+          title="Demo finished"
+          subTitle="That was a demo driver, so nothing was picked up or charged. Book again to send your goods with a real driver."
+          extra={<Button type="primary" onClick={() => router.push("/")}>Book a real trip</Button>}
         />
       );
     }
@@ -327,73 +389,112 @@ const BookingPage = ({ booking }) => {
   const driver = currentBooking.driverId;
   const vehicle = currentBooking.vehicleId;
   const vehicleType = currentBooking.vehicleType || vehicle?.type;
-  const fare = Number(currentBooking.price).toLocaleString("en-IN", { style: "currency", currency: "INR" });
+  const { status, price, distance, duration, offerExpiresAt, waitEndsAt } = currentBooking;
+  const waiting = status === "arrived" && waitMs > 0;
+  const step = stages.findIndex(([key]) => key === status);
+  const fare = Number(price).toLocaleString("en-IN", { style: "currency", currency: "INR" });
   return (
     <div className={s.page}>
-      <div className={result ? s.outcome : s.map} data-tracking={!!driver} data-waiting={currentBooking.status === "arrived" && waitMs > 0}>
+      <div className={result ? s.outcome : s.map} data-tracking={!!driver} data-waiting={waiting}>
         {result || <DriverTracking booking={currentBooking} />}
       </div>
       <div className={s.details}>
         <Link href="/user/bookings" className={s.back} data-overlay={!result}>
           <FiChevronLeft aria-hidden="true" /> My bookings
         </Link>
-        <section className={s.card}>
-          <div className={s.header}>
+        <section className={s.status} aria-label="Delivery status">
+          <div>
             <h1 aria-live="polite">
-              {awaitingStart ? "Scheduled pickup confirmed" : STATUS_LABEL[currentBooking.status] || currentBooking.status}
+              {awaitingStart ? "Scheduled pickup" : demoFinished ? "Demo finished" : STATUS_LABEL[status] || status}
             </h1>
-            <span title="Booking ID">#{String(currentBooking._id).slice(-8).toUpperCase()}</span>
+            {!result && <p>{guidance[status]}</p>}
           </div>
-          <Progress status={currentBooking.status} />
-          {currentBooking.status === "pending" && (
-            <Countdown endsAt={currentBooking.offerExpiresAt} clockOffset={clockOffset} onEnd={refresh} label="Time left to find a driver">
-              <strong>Waiting for acceptance</strong>
-              <p>No charge if your request expires.</p>
-            </Countdown>
+          {!result && <StatusArt type={vehicleType} />}
+          {!result && step >= 0 && (
+            <div className={s.progress} role="progressbar" aria-label="Delivery progress"
+              aria-valuemin={1} aria-valuemax={stages.length} aria-valuenow={step + 1}
+              aria-valuetext={stages[step][1]}>
+              {stages.map(([key], index) => <span key={key} data-done={index <= step} />)}
+            </div>
           )}
-          {currentBooking.status === "arrived" && waitMs > 0 && (
-            <Countdown endsAt={currentBooking.waitEndsAt} clockOffset={clockOffset} onEnd={refresh} label="Driver waiting time left">
-              <p>Meet your driver at pickup. A cancellation fee applies when the timer ends.</p>
-            </Countdown>
-          )}
-          {driver && <Driver driver={driver} vehicle={vehicle} />}
-          {support?.phone && <Support {...support} />}
         </section>
 
-        <details className={s.trip}>
+        {status === "pending" && (
+          <Countdown compact endsAt={offerExpiresAt} clockOffset={clockOffset} onEnd={refresh} label="Time left to find a driver">
+            Driver response time left
+          </Countdown>
+        )}
+        {status === "pending" && !currentBooking.isScheduled && (
+          <section className={s.demo} aria-label="Demo">
+            <div>
+              <h2>Just want to see how it works?</h2>
+              <p>For demo only. A pretend driver comes to your pickup, live on the map. No goods are moved and nothing is charged. This request will no longer go to real drivers.</p>
+            </div>
+            <Button block loading={startingDemo} disabled={cancelling} onClick={startDemo}>
+              {startingDemo ? "Assigning a demo driver…" : "Try a demo driver"}
+            </Button>
+          </section>
+        )}
+        {isDemo && !result && (
+          <p className={s.demoNote} role="note">
+            <strong>Demo only.</strong> This driver isn’t real and leaves soon after reaching your pickup. You can still call support{status === "accepted" ? ", cancel or move the pickup" : " or cancel"}.
+          </p>
+        )}
+        {waiting && (
+          <Countdown compact endsAt={waitEndsAt} clockOffset={clockOffset} onEnd={refresh} label="Free waiting time left">
+            {isDemo ? "On a real trip, free cancellation ends in" : "Free cancellation ends in"}
+          </Countdown>
+        )}
+        {status === "arrived" && !waiting && waitEndsAt && (
+          <p className={s.notice}>Free waiting time has ended. A cancellation fee may apply.</p>
+        )}
+
+        {(driver || support?.phone) && (
+          <section className={s.contact} aria-label="Driver and support">
+            {driver && <Driver driver={driver} vehicle={vehicle} type={vehicleType} />}
+            {support?.phone && <Support {...support} />}
+          </section>
+        )}
+
+        <details className={s.trip} onToggle={revealTrip}>
           <summary>
-            <span>Trip details</span>
-            {vehicles[vehicleType] && (
-              <span className={s.vehicle}>
-                <svg aria-hidden="true" viewBox="0 0 88 46"><VehicleArt type={vehicleType} /></svg>
-                <span>{vehicles[vehicleType]}</span>
-              </span>
-            )}
+            <FiFileText aria-hidden="true" />
+            Trip details
             <span className={s.fare}>{fare}</span>
             <FiChevronDown aria-hidden="true" />
           </summary>
-          <dl className={s.stats}>
-            <Stat label="Distance" value={currentBooking.distance ? Number(currentBooking.distance) + " km" : "—"} />
-            <Stat label="Duration" value={currentBooking.duration ? Math.max(1, Math.round(Number(currentBooking.duration) / 60)) + " min" : "—"} />
-            <Stat label="Fare" value={fare} accent />
-          </dl>
-
-          {currentBooking.isScheduled && (
-            <p className="mb-4 text-sm text-slate-600">Scheduled for {moment(currentBooking.scheduledTime).format("D MMM YYYY, h:mm a")}</p>
-          )}
-          <RouteStops pickup={currentBooking.srcText} dropoff={currentBooking.destnText} />
-          {support?.phone && (
-            <p className={s.instructions}>
-              Call from your registered number to locate your driver, cancel, or move the pickup up to 2 km.
-              {support.code && " Share the code only with support if asked."}
-            </p>
-          )}
-          {driver?.licenseNumber && <div className={s.license}>Driver license <span>{driver.licenseNumber}</span></div>}
+          <div className={s.tripBody}>
+            <Timeline status={status} />
+            <div className={s.stats}>
+              {vehicles[vehicleType] && (
+                <span>
+                  <svg className={s.vehicle} aria-hidden="true" viewBox="0 0 88 46"><VehicleArt type={vehicleType} /></svg>
+                  {vehicles[vehicleType]}
+                </span>
+              )}
+              {Number(distance) > 0 && <span><FiNavigation aria-hidden="true" />{Number(distance)} km</span>}
+              {Number(duration) > 0 && <span><FiClock aria-hidden="true" />{Math.max(1, Math.round(Number(duration) / 60))} min</span>}
+            </div>
+            {currentBooking.isScheduled && (
+              <p className="mb-4 text-sm text-slate-600">Scheduled for {moment(currentBooking.scheduledTime).format("D MMM YYYY, h:mm a")}</p>
+            )}
+            <RouteStops pickup={currentBooking.srcText} dropoff={currentBooking.destnText} />
+            <dl className={s.reference}>
+              <div><dt>Booking ID</dt><dd>#{String(currentBooking._id).slice(-8).toUpperCase()}</dd></div>
+              {driver?.licenseNumber && <div><dt>Driver license</dt><dd>{driver.licenseNumber}</dd></div>}
+            </dl>
+            {support?.phone && (
+              <p className={s.instructions}>
+                Call from your registered number to locate your driver, cancel, or move the pickup up to 2 km.
+                {support.code && " Share the code only with support if asked."}
+              </p>
+            )}
+          </div>
         </details>
         {requestError && <p role="alert" className="mt-3 text-sm text-red-700">{requestError}</p>}
         {cancellable && (
           <div className={s.actions}>
-            <Button type="text" danger loading={cancelling} onClick={cancelPickup}>
+            <Button type="text" danger loading={cancelling} disabled={startingDemo} onClick={cancelPickup}>
               {currentBooking.status === "pending" ? "Cancel request" : "Cancel booking"}
             </Button>
           </div>

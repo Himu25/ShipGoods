@@ -42,7 +42,7 @@ export const plain = (value) => JSON.parse(JSON.stringify(value));
 
 const idOf = (ref) => ref?._id || ref;
 
-function notify(booking, event, payload) {
+export function notify(booking, event, payload) {
   const rooms = [`user:${booking.userId}`];
   if (booking.driverId) rooms.push(`driver:${idOf(booking.driverId)}`);
   getIO()?.to(rooms).emit(event, plain({ bookingId: String(booking._id), ...payload }));
@@ -80,7 +80,7 @@ export function waitEndsAt(booking) {
   if (booking.status !== "arrived" || !booking.arrivedTime) return Infinity;
   return new Date(booking.arrivedTime).getTime() + pickupWaitSeconds() * 1000;
 }
-const noShowFee = (booking) => Math.min(cancellationFee(), booking.price || 0);
+const noShowFee = (booking) => booking.demo ? 0 : Math.min(cancellationFee(), booking.price || 0);
 
 /** The driver waited the full time and no one responded. */
 export async function cancelNoShow({ bookingId, driverId }) {
@@ -140,7 +140,7 @@ export async function quotePickupChange(booking, point) {
   const fromOriginal = Math.round(haversineMeters(...origin, ...point));
   if (fromOriginal > pickupChangeMaxMeters()) {
     throw new BookingError("too_far",
-      `That is ${(fromOriginal / 1000).toFixed(1)} km from the original pickup. The limit is ${pickupChangeMaxMeters() / 1000} km.`);
+      `That is ${(fromOriginal / 1000).toFixed(1)} km from the original pickup. The limit is ${pickupChangeMaxMeters() / 1000} km. Nothing is changed. Ask for a place closer to the current pickup, ${String(booking.srcText || "").split(",").slice(0, 2).join(",").trim() || "shown in the app"}.`);
   }
   // Maps often knows a station but not its gates. Then only the written
   // instruction changes, and the fare stays exactly the same.

@@ -105,6 +105,8 @@ const bookingSchema = new mongoose.Schema(
     // Proves on a support call that the caller can open this booking in the
     // app. Only the customer may ever see it.
     supportCode: { type: String, select: false },
+    // Served by a pretend driver (services/demoDriver.js); never charged.
+    demo: Boolean,
     // [lat, lng] as first booked; set the first time the pickup moves.
     originalPickup: { type: [Number], default: undefined },
     rating: {

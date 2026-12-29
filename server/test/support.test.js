@@ -22,6 +22,7 @@ import getRedisClient from "../src/redisClient.js";
 import { indiaHour, isNight, priceFor } from "../src/services/fare.js";
 import { setStripe } from "../src/services/payments.js";
 import { runChecks } from "../src/services/voice/checks.js";
+import { spokenDistance } from "../src/services/voice/spokenHindi.js";
 
 const dbName = "shipgoods_test_" + randomUUID().replaceAll("-", "");
 const PICKUP = [28.63, 77.21];
@@ -287,6 +288,41 @@ test("gate 5 to gate 6 when Maps only knows the station", async () => {
   const saved = await Booking.findById(booking.id);
   assert.equal(saved.srcText, "Metro gate 6 (Metro Station, New Delhi)");
   assert.equal(saved.price, 680);
+});
+
+test("a request made before the code is checked afterwards, not made up", async () => {
+  await book();
+  const { sessionId } = await start();
+  places = [place("Mahila Thana", 0.5)];
+  assert.equal((await tool(sessionId, "pickup_quote", { address: "Mahila Thana" })).ok, false);
+  const verified = await tool(sessionId, "verify_code", { code: "4 8 2 1" });
+  assert.match(verified.message, /Now call pickup_quote with address "Mahila Thana"\. Nothing has been checked/);
+  const early = await tool(sessionId, "pickup_confirm");
+  assert.equal(early.ok, false);
+  assert.match(early.message, /Call pickup_quote now/);
+  assert.equal((await tool(sessionId, "pickup_quote", { address: "Mahila Thana" })).ok, true);
+
+  const result = runChecks({ transcript: [], toolCalls: [{ name: "pickup_confirm", ok: false, code: "no_quote" }] });
+  assert.equal(result.find((c) => c.name === "checked_before_asking").pass, false);
+});
+
+test("the fare can still be asked after cancelling on the call", async () => {
+  await book();
+  const { sessionId } = await start();
+  await tool(sessionId, "verify_code", { code: "4821" });
+  await tool(sessionId, "cancel_quote");
+  await customerThinks("cancel");
+  assert.equal((await tool(sessionId, "cancel_confirm")).ok, true);
+  const details = await tool(sessionId, "booking_details");
+  assert.equal(details.ok, true);
+  assert.match(details.message, /Fare: ₹/);
+  assert.equal((await tool(sessionId, "driver_location")).ok, false);
+});
+
+test("spoken distance matches the figure in kilometres", () => {
+  assert.equal(spokenDistance(2860), "तीन किलोमीटर");
+  assert.equal(spokenDistance(2700), "पौने तीन किलोमीटर");
+  assert.equal(spokenDistance(1500), "डेढ़ किलोमीटर");
 });
 
 test("a callback is saved once per call and an admin can close it", async () => {

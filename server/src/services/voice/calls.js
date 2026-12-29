@@ -18,8 +18,8 @@ const newSessionId = () => crypto.randomBytes(24).toString("base64url");
 
 /** The admin whose fleet carries this booking, or null. */
 async function fleetAdmin(booking) {
-  const driver = booking?.driverId && (await Driver.findById(booking.driverId).select("adminId").lean());
-  return driver?.adminId || null;
+  const driver = booking?.driverId && (await Driver.findById(booking.driverId).select("adminId demo").lean());
+  return (!driver?.demo && driver?.adminId) || null;
 }
 
 /** Which bookings this caller may talk about, or why there are none. This is
@@ -27,7 +27,7 @@ async function fleetAdmin(booking) {
  * goods being collected, and only a few times per booking. */
 async function admit(userId, interactionId) {
   const recent = await Booking.find({ userId, status: { $in: ["pending", "accepted", "arrived", "collected"] } })
-    .sort({ createdAt: -1 }).limit(20).lean();
+    .sort({ createdAt: -1, _id: -1 }).limit(20).lean();
   const callable = recent.filter((b) => CALLABLE_STATUSES.includes(b.status)).slice(0, MAX_BOOKINGS);
   if (!callable.length) {
     if (recent.some((b) => offerState(b).status === "pending")) return { blocked: "finding_driver" };

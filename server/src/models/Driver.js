@@ -38,7 +38,7 @@ const driverSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: "Vehicle",
   },
-  // Exclude legacy demo records from live offers and customer maps.
+  // Pretend drivers never get real offers or show on customer maps.
   demo: {
     type: String,
     enum: ["filler", "bot"],
