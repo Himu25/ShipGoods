@@ -112,9 +112,11 @@ function fitView(map, points, { padding, maxZoom, singleZoom, animate }) {
   } else {
     // Tall pin tips sit on the coordinate. Leave more space above the
     // route than below, especially on the compact booking preview.
-    const top = Math.min(padding, map.getSize().y * 0.45);
+    const side = padding.side ?? padding;
+    const top = Math.min(padding.top ?? padding, map.getSize().y * 0.45);
+    const bottom = padding.bottom ?? Math.max(24, top - 28);
     map.fitBounds(L.latLngBounds(points), {
-      paddingTopLeft: [padding, top], paddingBottomRight: [padding, Math.max(24, top - 28)],
+      paddingTopLeft: [side, top], paddingBottomRight: [side, bottom],
       maxZoom, animate,
     });
   }

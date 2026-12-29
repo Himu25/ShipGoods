@@ -1,13 +1,13 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Marker } from "react-leaflet";
+import { CircleMarker, Marker, useMap } from "react-leaflet";
 import { FiMaximize2, FiX } from "react-icons/fi";
 import s from "./Tracking.module.css";
 import { useSocket } from "@/context/SocketContext";
 import BaseMap from "../map/BaseMap";
 import { RemainingRoute, RouteLine, SmoothMarker, useRoadRoute } from "../map/LiveLayers";
-import { bearingDegrees, toLatLng } from "@/utils/geo";
+import { bearingDegrees, haversineMeters, projectOnRoute, toLatLng } from "@/utils/geo";
 import {
   pickupIcon,
   dropoffIcon,
@@ -21,19 +21,42 @@ const TERMINAL_STATUSES = ["completed", "cancelled"];
 const STALE_AFTER_MS = 15000; // no signal (push or poll reply) in 15s -> flag it
 const JITTER_DEGREES = 0.00002; // ~2m; smaller moves are GPS noise
 
-function statusText({ hasPos, lost, goingToDropoff, arrived, driverName }) {
-  const who = driverName || "Driver";
-  if (!hasPos) return "Waiting for driver location…";
-  if (lost) return "Lost contact with driver — showing last known position";
-  if (goingToDropoff) return `${who} is on the way to drop-off`;
-  if (arrived) return `${who} has arrived at your pickup`;
-  return `${who} is on the way to your pickup`;
+const PREVIEW_PADDING = { side: 38, top: 110, bottom: 48 };
+const WARNING_PADDING = { ...PREVIEW_PADDING, bottom: 90 };
+const FULL_PADDING = { side: 62, top: 60, bottom: 64 };
+
+// A pin is anchored at its tip, 25px below its centre. Switch to a ring
+// at the same coordinate if the vehicle would cover the pin at this zoom.
+function StopMarker({ point, vehicle, dropoff = false }) {
+  const map = useMap();
+  const [zoom, setZoom] = useState(map.getZoom());
+  useEffect(() => {
+    const sync = () => setZoom(map.getZoom());
+    sync();
+    map.on("zoomend", sync);
+    return () => map.off("zoomend", sync);
+  }, [map]);
+
+  if (!point) return null;
+  if (vehicle) {
+    const car = map.project(vehicle, zoom);
+    const tip = map.project(point, zoom);
+    if (car.distanceTo(tip) < 32 || car.distanceTo(tip.subtract([0, 25])) < 46) {
+      return (
+        <CircleMarker center={point} radius={27} interactive={false}
+          pathOptions={{ color: dropoff ? "#f05b49" : "#09a477", weight: 3, fillOpacity: 0.18 }} />
+      );
+    }
+  }
+  return <Marker position={point} icon={dropoff ? dropoffIcon : pickupIcon}
+    title={dropoff ? "Drop-off" : "Pickup"} interactive={false} keyboard={false} />;
 }
 
 const DriverTracking = ({ booking }) => {
   const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 900px)").matches);
   const [expanded, setExpanded] = useState(false);
   const dialog = useRef(null);
+  const expandButton = useRef(null);
   const preview = compact && !expanded;
   useEffect(() => {
     const media = window.matchMedia("(max-width: 900px)");
@@ -42,7 +65,11 @@ const DriverTracking = ({ booking }) => {
     return () => media.removeEventListener("change", resize);
   }, []);
   useEffect(() => {
-    if (expanded) dialog.current.showModal();
+    if (!expanded) return;
+    dialog.current.showModal();
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
   }, [expanded]);
 
   const [driverPos, setDriverPos] = useState(null);
@@ -63,11 +90,14 @@ const DriverTracking = ({ booking }) => {
   const arrived = booking?.status === "arrived";
   const pending = booking?.status === "pending";
   const target = goingToDropoff || pending ? dropoff : pickup;
-  const phaseKey = `${booking?._id || "b"}-${goingToDropoff ? "drop" : "pick"}`;
+  const phaseKey = [booking._id, booking.status, target?.join(",")].join("|");
 
   // Fetched once per phase and on re-route, never per GPS tick.
-  const driverLatLng = pending ? pickup : driverPos ? [driverPos.latitude, driverPos.longitude] : null;
-  const route = useRoadRoute(driverLatLng, target, `${phaseKey}|${rerouteTick}`);
+  const driverLatLng = useMemo(() => {
+    if (pending) return pickup;
+    return driverPos ? [driverPos.latitude, driverPos.longitude] : null;
+  }, [pending, pickup, driverPos]);
+  const route = useRoadRoute(arrived ? null : driverLatLng, target, `${phaseKey}|${rerouteTick}`);
 
   useEffect(() => {
     if (!socket || !booking?.driverId?._id) return;
@@ -90,6 +120,7 @@ const DriverTracking = ({ booking }) => {
       // the no-signal warning.
       lastSeenAt.current = Date.now();
       setServerStale(!!location.stale);
+      setNoSignal(false);
 
       const prev = prevLoc.current;
       if (
@@ -129,21 +160,25 @@ const DriverTracking = ({ booking }) => {
     };
   }, [socket, booking?.driverId?._id, booking?.status]);
 
-  // Frame the trip at most three times per phase: target, +driver, +road.
+  // Fit only the road ahead. The compact map zooms in as the remaining
+  // distance halves, while an expanded map stays where the user moved it.
   const fitPoints = useMemo(() => {
-    const pts = [];
-    if (target) pts.push(target);
-    if (driverLatLng) pts.push(driverLatLng);
-    if (route?.points?.length > 2) {
-      const step = Math.max(1, Math.floor(route.points.length / 20));
-      for (let i = 0; i < route.points.length; i += step) pts.push(route.points[i]);
-    }
-    return pts;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target, !!driverLatLng, route]);
-  const fitKey = `${phaseKey}|${driverPos ? 1 : 0}|${route ? 1 : 0}`;
-
+    const points = [target, driverLatLng].filter(Boolean);
+    const road = route?.points;
+    if (!driverLatLng || !road || road.length < 2) return points;
+    const start = pending ? 0 : projectOnRoute(road, ...driverLatLng, 0).index + 1;
+    return points.concat(road.slice(start));
+  }, [target, driverLatLng, pending, route]);
+  const distance = !pending && target && driverLatLng
+    ? haversineMeters(...driverLatLng, ...target) : null;
+  const zoomStep = preview && distance != null ? Math.floor(Math.log2(Math.max(32, distance))) : 0;
   const lost = serverStale || noSignal;
+  const warning = !driverPos ? "Waiting for driver location" : lost ? "Showing last known location" : null;
+  const heading = pending ? "Delivery route" : goingToDropoff ? "Heading to drop-off"
+    : arrived ? "Driver has arrived" : "Heading to pickup";
+  const destination = goingToDropoff || pending ? booking.destnText : booking.srcText;
+  const reserveWarning = preview && !pending && !!warning;
+  const fitKey = [phaseKey, !!driverPos, !!route, rerouteTick, zoomStep, reserveWarning].join("|");
 
   const map = (
     <div className={s.canvas}>
@@ -155,8 +190,11 @@ const DriverTracking = ({ booking }) => {
         zoom={13}
         fitPoints={fitPoints}
         fitKey={fitKey}
-        fitPadding={80}
-        fitMaxZoom={16}
+        fitPadding={reserveWarning ? WARNING_PADDING : preview ? PREVIEW_PADDING : FULL_PADDING}
+        fitMaxZoom={18}
+        zoomSnap={0.25}
+        zoomAnimation={!preview}
+        animateFit={false}
       >
         {pending && <RouteLine points={route?.points} styles={ROUTE_LINE_STYLES} />}
         {!pending && !arrived && (
@@ -174,39 +212,46 @@ const DriverTracking = ({ booking }) => {
           posRef={carPosRef}
         />
 
-        {!goingToDropoff && pickup && <Marker position={pickup} icon={pickupIcon} />}
-        {(goingToDropoff || pending) && dropoff && <Marker position={dropoff} icon={dropoffIcon} />}
+        {!goingToDropoff && <StopMarker point={pickup} vehicle={pending ? null : driverLatLng} />}
+        {(goingToDropoff || pending) && <StopMarker point={dropoff} vehicle={pending ? null : driverLatLng} dropoff />}
       </BaseMap>
 
-      {(compact || expanded) && (
-        <button type="button" className={s.expand} aria-label={expanded ? "Close map" : "Expand map"}
-          onClick={() => expanded ? dialog.current.close() : setExpanded(true)}>
-          {expanded ? <FiX /> : <FiMaximize2 />}
+      {preview && (
+        <button ref={expandButton} type="button" className={s.expand} aria-label="Expand map" onClick={() => setExpanded(true)}>
+          <FiMaximize2 />
         </button>
       )}
-      {!pending && <div className={s.signal}>
-        <div className={`sg-map-pill${lost ? " sg-map-pill--warn" : ""}`}>
-          <span
-            className="sg-map-pill__dot"
-            style={isBot && !lost ? { "--dot": "#7c3aed" } : undefined}
-          />
-          {statusText({
-            hasPos: !!driverPos,
-            lost,
-            goingToDropoff,
-            arrived,
-            driverName: booking?.driverId?.name?.split(" ")[0],
-          })}
+      {!expanded && !pending && warning && (
+        <div className={s.signal} role="status">
+          <div className={`sg-map-pill${lost ? " sg-map-pill--warn" : ""}`}>
+            <span className="sg-map-pill__dot" />{warning}
+          </div>
         </div>
-      </div>}
+      )}
     </div>
   );
 
   return (
-    <div className={preview ? s.preview : s.canvas} style={{ height: "100%" }}>
+    <div className={preview ? s.preview : s.canvas}>
       {!expanded && map}
-      <dialog ref={dialog} className={s.fullscreen} aria-label="Delivery map" onClose={() => setExpanded(false)}>
-        {expanded && map}
+      <dialog ref={dialog} className={s.fullscreen} aria-label="Delivery map" onClose={() => {
+        setExpanded(false);
+        requestAnimationFrame(() => expandButton.current?.focus({ preventScroll: true }));
+      }}>
+        {expanded && (
+          <>
+            <div className={s.mapHeader}>
+              <div>
+                {heading}
+                <p role="status">{(!pending && warning) || destination}</p>
+              </div>
+              <button type="button" className={s.expand} aria-label="Close map" onClick={() => dialog.current.close()}>
+                <FiX />
+              </button>
+            </div>
+            {map}
+          </>
+        )}
       </dialog>
     </div>
   );

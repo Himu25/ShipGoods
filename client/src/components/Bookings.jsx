@@ -129,7 +129,7 @@ function BookingCard({ booking }) {
   );
 }
 
-export default function Bookings({ bookings }) {
+export default function Bookings({ bookings, serverTime }) {
   const [filter, setFilter] = useState("All");
   const router = useRouter();
   const socket = useSocket();
@@ -154,7 +154,7 @@ export default function Bookings({ bookings }) {
     const timer = deadlines.length
       ? setTimeout(
           refresh,
-          Math.max(1000, Math.min(...deadlines) - Date.now() + 500),
+          Math.min(2147483647, Math.max(1000, Math.min(...deadlines) - serverTime + 500)),
         )
       : null;
     socket?.on("bookingAccepted", refresh);
@@ -166,7 +166,7 @@ export default function Bookings({ bookings }) {
       socket?.off("statusUpdated", refresh);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [bookings, router, socket]);
+  }, [bookings, router, socket, serverTime]);
 
   return (
     <div className={s.page}>

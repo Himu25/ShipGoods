@@ -14,7 +14,7 @@ import moment from "moment";
 import toast from "react-hot-toast";
 import RouteStops from "../delivery/RouteStops";
 import { VehicleArt, vehicles } from "../delivery/Vehicle";
-import { FiChevronLeft, FiPhoneCall } from "react-icons/fi";
+import { FiChevronLeft, FiPhoneCall, FiHelpCircle, FiChevronDown } from "react-icons/fi";
 import Countdown from "./Countdown";
 import s from "./Tracking.module.css";
 
@@ -63,36 +63,36 @@ const Stat = ({ label, value, accent }) => (
   </div>
 );
 
-/** Shown only between a driver accepting and the goods being collected; the
- * server refuses calls outside that window too. */
-const SupportCard = ({ phone, code }) => (
-  <section className={s.card} aria-label="Call support">
-    <div className={s.support}>
-      <div>
-        <h2>Need help with this trip?</h2>
-        <p>Ask for the driver’s location, cancel, or move the pickup up to 2 km. Call from your registered number.</p>
-      </div>
-      <a href={"tel:" + phone}><FiPhoneCall aria-hidden="true" /> Call support</a>
-    </div>
-    <div className={s.license}><span>Support code, if the agent asks</span><strong className={s.code}>{code}</strong></div>
-  </section>
-);
-
-const DriverCard = ({ driver, vehicle }) => {
+function Support({ phone, code }) {
+  const [open, setOpen] = useState(false);
   return (
-    <section className={s.card} aria-label="Your driver">
-      <div className={s.driver}>
-        <span className={s.avatar} aria-hidden="true">{driver.name?.charAt(0)}</span>
-        <div>
-          <h2>{driver.name}</h2>
-          <p>{vehicle?.model || "Your driver"}</p>
+    <>
+      <button type="button" className={s.help} onClick={() => setOpen(true)}>
+        <FiHelpCircle aria-hidden="true" /> Trip help
+      </button>
+      <Modal title="Trip help" open={open} onCancel={() => setOpen(false)} footer={null} width={400}>
+        <div className={s.support}>
+          <p>Call from your registered number to locate your driver, cancel, or move the pickup up to 2 km.</p>
+          {code && <div>Support code <strong>{code}</strong></div>}
+          <a href={"tel:" + phone}><FiPhoneCall aria-hidden="true" /> Call support</a>
         </div>
-        {vehicle?.numberPlate && <strong>{vehicle.numberPlate}</strong>}
-      </div>
-      {driver.licenseNumber && <div className={s.license}><span>License</span><span>{driver.licenseNumber}</span></div>}
-    </section>
+      </Modal>
+    </>
   );
-};
+}
+
+function Driver({ driver, vehicle }) {
+  return (
+    <div className={s.driver}>
+      <span className={s.avatar} aria-hidden="true">{driver.name?.charAt(0)}</span>
+      <div>
+        <h2>{driver.name || "Your driver"}</h2>
+        {vehicle?.model && <p>{vehicle.model}</p>}
+      </div>
+      {vehicle?.numberPlate && <strong>{vehicle.numberPlate}</strong>}
+    </div>
+  );
+}
 
 const BookingPage = ({ booking }) => {
   const [currentBooking, setCurrentBooking] = useState(booking);
@@ -101,6 +101,14 @@ const BookingPage = ({ booking }) => {
   const [isPaymentCompleted, setPaymentCompleted] = useState(Boolean(booking.paidAt));
   const [paymentError, setPaymentError] = useState("");
   const [clockOffset, setClockOffset] = useState(0);
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 901px)");
+    const sync = () => setWide(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
   const [cancelling, setCancelling] = useState(false);
   const [requestError, setRequestError] = useState("");
   const bookingUrl = process.env.NEXT_PUBLIC_API_BASE_URL + "/api/booking/" + booking._id;
@@ -327,13 +335,20 @@ const BookingPage = ({ booking }) => {
   };
 
   const result = renderResult();
-  const vehicleType = currentBooking.vehicleType || currentBooking.vehicleId?.type;
+  const support = !awaitingStart && ["accepted", "arrived"].includes(currentBooking.status) && currentBooking.support;
+  const driver = currentBooking.driverId;
+  const vehicle = currentBooking.vehicleId;
+  const vehicleType = currentBooking.vehicleType || vehicle?.type;
+  const fare = Number(currentBooking.price).toLocaleString("en-IN", { style: "currency", currency: "INR" });
   return (
     <div className={s.page}>
-      <div className={result ? s.outcome : s.map}>
+      <div className={result ? s.outcome : s.map} data-tracking={!!driver}>
         {result || <DriverTracking booking={currentBooking} />}
       </div>
       <div className={s.details}>
+        <Link href="/user/bookings" className={s.back} data-overlay={!result}>
+          <FiChevronLeft aria-hidden="true" /> My bookings
+        </Link>
         <section className={s.card}>
           <div className={s.header}>
             <h1 aria-live="polite">
@@ -344,8 +359,8 @@ const BookingPage = ({ booking }) => {
           <Progress status={currentBooking.status} />
           {currentBooking.status === "pending" && (
             <Countdown endsAt={currentBooking.offerExpiresAt} clockOffset={clockOffset} onEnd={refresh} label="Time left to find a driver">
-              <strong>Finding a driver near you</strong>
-              <p>Nearby drivers have 5 minutes to accept. You won’t be charged if no one does.</p>
+              <strong>Waiting for acceptance</strong>
+              <p>No charge if your request expires.</p>
             </Countdown>
           )}
           {currentBooking.status === "arrived" && waitMs > 0 && (
@@ -354,44 +369,42 @@ const BookingPage = ({ booking }) => {
               <p>Please meet them at the pickup. After this time a fee applies if the booking is cancelled.</p>
             </Countdown>
           )}
+          {driver && <Driver driver={driver} vehicle={vehicle} />}
+          {requestError && <p role="alert" className="mt-3 text-sm text-red-700">{requestError}</p>}
           {cancellable && (
-            <>
-              {requestError && <p role="alert" className="mt-3 text-sm text-red-700">{requestError}</p>}
-              <div className={s.actions}>
-                <Link href="/user/bookings"><FiChevronLeft aria-hidden="true" /> My bookings</Link>
-                <Button danger loading={cancelling} onClick={cancelPickup}>{currentBooking.status === "pending" ? "Cancel request" : "Cancel booking"}</Button>
-              </div>
-            </>
+            <div className={s.actions}>
+              {support?.phone && <Support {...support} />}
+              <Button type="text" danger loading={cancelling} onClick={cancelPickup}>
+                {currentBooking.status === "pending" ? "Cancel request" : "Cancel booking"}
+              </Button>
+            </div>
           )}
         </section>
 
-        {currentBooking.driverId && (
-          <DriverCard driver={currentBooking.driverId} vehicle={currentBooking.vehicleId} />
-        )}
-        {["accepted", "arrived"].includes(currentBooking.status) && currentBooking.support?.phone && (
-          <SupportCard {...currentBooking.support} />
-        )}
-        <section className={s.card}>
-          <div className={s.header}>
-            <h2>Trip details</h2>
+        <details className={s.trip} open={wide || !driver || !!result}>
+          <summary>
+            <span>Trip details</span>
             {vehicles[vehicleType] && (
-              <div className={s.vehicle}>
+              <span className={s.vehicle}>
                 <svg aria-hidden="true" viewBox="0 0 88 46"><VehicleArt type={vehicleType} /></svg>
-                {vehicles[vehicleType]}
-              </div>
+                <span>{vehicles[vehicleType]}</span>
+              </span>
             )}
-          </div>
+            <span className={s.fare}>{fare}</span>
+            <FiChevronDown aria-hidden="true" />
+          </summary>
           <dl className={s.stats}>
             <Stat label="Distance" value={currentBooking.distance ? Number(currentBooking.distance) + " km" : "—"} />
             <Stat label="Duration" value={currentBooking.duration ? Math.max(1, Math.round(Number(currentBooking.duration) / 60)) + " min" : "—"} />
-            <Stat label="Fare" value={`₹${Number(currentBooking.price).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} accent />
+            <Stat label="Fare" value={fare} accent />
           </dl>
 
           {currentBooking.isScheduled && (
             <p className="mb-4 text-sm text-slate-600">Scheduled for {moment(currentBooking.scheduledTime).format("D MMM YYYY, h:mm a")}</p>
           )}
           <RouteStops pickup={currentBooking.srcText} dropoff={currentBooking.destnText} />
-        </section>
+          {driver?.licenseNumber && <div className={s.license}>Driver license <span>{driver.licenseNumber}</span></div>}
+        </details>
       </div>
 
       <Modal
