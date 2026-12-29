@@ -266,7 +266,8 @@ export default function Delivery() {
             )}
           </div>
         </aside>
-        <RouteMap pickup={pickup.point} dropoff={dropoff.point} drivers={[...(drivers.data || []), ...drivers.offline]} type={type} route={route.data} />
+        <RouteMap address={dropoff.point ? dropoff.text : pickup.point && pickup.text}
+          pickup={pickup.point} dropoff={dropoff.point} drivers={[...(drivers.data || []), ...drivers.offline]} type={type} route={route.data} />
       </div>
       <footer className={s.footer}>
         {problem && <p className={s.problem} role="alert">{problem} {error && review && <Link href="/user/bookings">My bookings</Link>}</p>}

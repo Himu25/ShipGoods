@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CircleMarker, Marker, useMap } from "react-leaflet";
-import { FiMaximize2, FiX } from "react-icons/fi";
+import ExpandableMap, { useMapDisplay } from "../map/ExpandableMap";
 import s from "./Tracking.module.css";
 import { useSocket } from "@/context/SocketContext";
 import BaseMap from "../map/BaseMap";
@@ -53,25 +53,8 @@ function StopMarker({ point, vehicle, dropoff = false }) {
 }
 
 const DriverTracking = ({ booking }) => {
-  const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 900px)").matches);
-  const [expanded, setExpanded] = useState(false);
-  const dialog = useRef(null);
-  const expandButton = useRef(null);
-  const preview = compact && !expanded;
-  useEffect(() => {
-    const media = window.matchMedia("(max-width: 900px)");
-    const resize = () => setCompact(media.matches);
-    media.addEventListener("change", resize);
-    return () => media.removeEventListener("change", resize);
-  }, []);
-  useEffect(() => {
-    if (!expanded) return;
-    dialog.current.showModal();
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => { document.body.style.overflow = previous; };
-  }, [expanded]);
-
+  const display = useMapDisplay(900);
+  const { preview, expanded } = display;
   const [driverPos, setDriverPos] = useState(null);
   const [serverStale, setServerStale] = useState(false);
   const [noSignal, setNoSignal] = useState(false);
@@ -180,80 +163,52 @@ const DriverTracking = ({ booking }) => {
   const reserveWarning = preview && !pending && !!warning;
   const fitKey = [phaseKey, !!driverPos, !!route, rerouteTick, zoomStep, reserveWarning].join("|");
 
-  const map = (
-    <div className={s.canvas}>
-      <BaseMap
-        key={preview ? "preview" : "interactive"}
-        dragging={!preview} touchZoom={!preview} doubleClickZoom={!preview}
-        boxZoom={!preview} keyboard={!preview} scrollWheelZoom={!preview}
-        center={target || DEFAULT_CENTER}
-        zoom={13}
-        fitPoints={fitPoints}
-        fitKey={fitKey}
-        fitPadding={reserveWarning ? WARNING_PADDING : preview ? PREVIEW_PADDING : FULL_PADDING}
-        fitMaxZoom={18}
-        zoomSnap={0.25}
-        zoomAnimation={!preview}
-        animateFit={false}
-      >
-        {pending && <RouteLine points={route?.points} styles={ROUTE_LINE_STYLES} />}
-        {!pending && !arrived && (
-          <RemainingRoute
-            route={route?.points}
-            posRef={carPosRef}
-            styles={isBot ? BOT_ROUTE_LINE_STYLES : ROUTE_LINE_STYLES}
-            onOffRoute={requestReroute}
-          />
-        )}
-
-        <SmoothMarker
-          target={driverPos}
-          icon={getLiveVehicleIcon(booking.vehicleId?.type || booking.vehicleType, isBot)}
-          posRef={carPosRef}
-        />
-
-        {!goingToDropoff && <StopMarker point={pickup} vehicle={pending ? null : driverLatLng} />}
-        {(goingToDropoff || pending) && <StopMarker point={dropoff} vehicle={pending ? null : driverLatLng} dropoff />}
-      </BaseMap>
-
-      {preview && (
-        <button ref={expandButton} type="button" className={s.expand} aria-label="Expand map" onClick={() => setExpanded(true)}>
-          <FiMaximize2 />
-        </button>
-      )}
-      {!expanded && !pending && warning && (
-        <div className={s.signal} role="status">
-          <div className={`sg-map-pill${lost ? " sg-map-pill--warn" : ""}`}>
-            <span className="sg-map-pill__dot" />{warning}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-
   return (
-    <div className={preview ? s.preview : s.canvas}>
-      {!expanded && map}
-      <dialog ref={dialog} className={s.fullscreen} aria-label="Delivery map" onClose={() => {
-        setExpanded(false);
-        requestAnimationFrame(() => expandButton.current?.focus({ preventScroll: true }));
-      }}>
-        {expanded && (
-          <>
-            <div className={s.mapHeader}>
-              <div>
-                {heading}
-                <p role="status">{(!pending && warning) || destination}</p>
-              </div>
-              <button type="button" className={s.expand} aria-label="Close map" onClick={() => dialog.current.close()}>
-                <FiX />
-              </button>
+    <ExpandableMap display={display} title={heading} subtitle={(!pending && warning) || destination}>
+      <div className={s.canvas}>
+        <BaseMap
+          key={preview ? "preview" : "interactive"}
+          dragging={!preview} touchZoom={!preview} doubleClickZoom={!preview}
+          boxZoom={!preview} keyboard={!preview} scrollWheelZoom={!preview}
+          center={target || DEFAULT_CENTER}
+          zoom={13}
+          fitPoints={fitPoints}
+          fitKey={fitKey}
+          fitPadding={reserveWarning ? WARNING_PADDING : preview ? PREVIEW_PADDING : FULL_PADDING}
+          fitMaxZoom={18}
+          zoomSnap={0.25}
+          zoomAnimation={!preview}
+          animateFit={false}
+        >
+          {pending && <RouteLine points={route?.points} styles={ROUTE_LINE_STYLES} />}
+          {!pending && !arrived && (
+            <RemainingRoute
+              route={route?.points}
+              posRef={carPosRef}
+              styles={isBot ? BOT_ROUTE_LINE_STYLES : ROUTE_LINE_STYLES}
+              onOffRoute={requestReroute}
+            />
+          )}
+
+          <SmoothMarker
+            target={driverPos}
+            icon={getLiveVehicleIcon(booking.vehicleId?.type || booking.vehicleType, isBot)}
+            posRef={carPosRef}
+          />
+
+          {!goingToDropoff && <StopMarker point={pickup} vehicle={pending ? null : driverLatLng} />}
+          {(goingToDropoff || pending) && <StopMarker point={dropoff} vehicle={pending ? null : driverLatLng} dropoff />}
+        </BaseMap>
+
+        {!expanded && !pending && warning && (
+          <div className={s.signal} data-preview={preview} role="status">
+            <div className={`sg-map-pill${lost ? " sg-map-pill--warn" : ""}`}>
+              <span className="sg-map-pill__dot" />{warning}
             </div>
-            {map}
-          </>
+          </div>
         )}
-      </dialog>
-    </div>
+      </div>
+    </ExpandableMap>
   );
 };
 

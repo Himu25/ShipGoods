@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Marker, Popup, useMap } from "react-leaflet";
-import { FiMaximize2, FiX } from "react-icons/fi";
+import ExpandableMap, { useMapDisplay } from "../map/ExpandableMap";
 import { vehicles, VehicleArt } from "./Vehicle";
 import NearByCard, { distance } from "../NearByCard";
 import BaseMap from "../map/BaseMap";
@@ -64,21 +64,8 @@ function Overview({ pickup, dropoff, drivers, type, route, preview }) {
   );
 }
 
-export default function RouteMap(props) {
-  const [expanded, setExpanded] = useState(false);
-  const dialog = useRef(null);
-  const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 840px)").matches);
-  useEffect(() => {
-    const query = window.matchMedia("(max-width: 840px)");
-    const sync = () => setCompact(query.matches);
-    sync();
-    query.addEventListener("change", sync);
-    return () => query.removeEventListener("change", sync);
-  }, []);
-  useEffect(() => {
-    if (expanded) dialog.current.showModal();
-  }, [expanded]);
-
+export default function RouteMap({ address, ...props }) {
+  const display = useMapDisplay(840);
   return (
     <section className={s.map} aria-label="Delivery map">
       <svg width="0" height="0" aria-hidden="true" style={{ position: "absolute" }}>
@@ -88,16 +75,9 @@ export default function RouteMap(props) {
           ))}
         </defs>
       </svg>
-      <div className={s.preview}>
-        <Overview key={String(compact)} {...props} preview={compact} />
-      </div>
-      <button className={s.expand} onClick={() => setExpanded(true)}>
-        <FiMaximize2 /> <span>Expand map</span>
-      </button>
-      <dialog ref={dialog} className={s.fullMap} onClose={() => setExpanded(false)} aria-label="Expanded map">
-        {expanded && <Overview {...props} />}
-        <button className={s.expand} onClick={() => dialog.current.close()}><FiX /> Back to booking</button>
-      </dialog>
+      <ExpandableMap display={display} title={props.dropoff ? "Delivery route" : "Pickup area"} subtitle={address}>
+        <Overview key={String(display.preview)} {...props} preview={display.preview} />
+      </ExpandableMap>
     </section>
   );
 }

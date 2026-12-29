@@ -10,4 +10,4 @@
 .row[data-low=true] .ring { color: #c2570c; }
 .row[data-low=true] circle:first-child { stroke: #ffe0c2; }
 @media (prefers-reduced-motion: reduce) { .ring circle + circle { transition: none; } }
-@media (max-width: 370px) { .ring { width: 66px; height: 66px; } .ring span { font-size: 15px; } .row { gap: 10px; padding: 11px; } }
+@media (max-width: 370px), (max-width: 900px) and (max-height: 740px) { .ring { width: 66px; height: 66px; } .ring span { font-size: 15px; } .row { gap: 10px; padding: 11px; } }

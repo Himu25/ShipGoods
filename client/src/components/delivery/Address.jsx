@@ -1,3 +1,4 @@
+import { MapHeader } from "../map/ExpandableMap";
 import { useEffect, useRef, useState } from "react";
 import { FiArrowUpLeft, FiMapPin, FiSearch, FiX } from "react-icons/fi";
 import { useMapEvents } from "react-leaflet";
@@ -207,7 +208,7 @@ export function PinPicker({ label, center, onClose, onSelect }) {
 
   return (
     <dialog ref={dialog} aria-label={"Choose " + label} className={s.picker} onCancel={onClose}>
-      <header><strong>Set {label}</strong><button className={s.icon} onClick={onClose} aria-label="Close map"><FiX /></button></header>
+      <MapHeader title={"Set " + label} onClose={onClose} />
       <div className={s.canvas} style={{ pointerEvents: busy ? "none" : undefined }}>
         <BaseMap center={center || DEFAULT_CENTER} zoom={center ? 15 : 6} maxBounds={INDIA_BOUNDS}>
           <PickerEvents onMove={setPoint} />

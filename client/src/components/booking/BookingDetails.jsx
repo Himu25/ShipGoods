@@ -14,7 +14,7 @@ import moment from "moment";
 import toast from "react-hot-toast";
 import RouteStops from "../delivery/RouteStops";
 import { VehicleArt, vehicles } from "../delivery/Vehicle";
-import { FiChevronLeft, FiPhoneCall, FiHelpCircle, FiChevronDown } from "react-icons/fi";
+import { FiChevronLeft, FiPhoneCall, FiChevronDown } from "react-icons/fi";
 import Countdown from "./Countdown";
 import s from "./Tracking.module.css";
 
@@ -64,20 +64,16 @@ const Stat = ({ label, value, accent }) => (
 );
 
 function Support({ phone, code }) {
-  const [open, setOpen] = useState(false);
   return (
-    <>
-      <button type="button" className={s.help} onClick={() => setOpen(true)}>
-        <FiHelpCircle aria-hidden="true" /> Trip help
-      </button>
-      <Modal title="Trip help" open={open} onCancel={() => setOpen(false)} footer={null} width={400}>
-        <div className={s.support}>
-          <p>Call from your registered number to locate your driver, cancel, or move the pickup up to 2 km.</p>
-          {code && <div>Support code <strong>{code}</strong></div>}
-          <a href={"tel:" + phone}><FiPhoneCall aria-hidden="true" /> Call support</a>
+    <div className={s.support}>
+      {code && (
+        <div>
+          <span>Support code</span>
+          <strong aria-label={String(code).split("").join(" ")}>{code}</strong>
         </div>
-      </Modal>
-    </>
+      )}
+      <a href={"tel:" + phone}><FiPhoneCall aria-hidden="true" /> Call support</a>
+    </div>
   );
 }
 
@@ -101,14 +97,6 @@ const BookingPage = ({ booking }) => {
   const [isPaymentCompleted, setPaymentCompleted] = useState(Boolean(booking.paidAt));
   const [paymentError, setPaymentError] = useState("");
   const [clockOffset, setClockOffset] = useState(0);
-  const [wide, setWide] = useState(false);
-  useEffect(() => {
-    const media = window.matchMedia("(min-width: 901px)");
-    const sync = () => setWide(media.matches);
-    sync();
-    media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
-  }, []);
   const [cancelling, setCancelling] = useState(false);
   const [requestError, setRequestError] = useState("");
   const bookingUrl = process.env.NEXT_PUBLIC_API_BASE_URL + "/api/booking/" + booking._id;
@@ -342,7 +330,7 @@ const BookingPage = ({ booking }) => {
   const fare = Number(currentBooking.price).toLocaleString("en-IN", { style: "currency", currency: "INR" });
   return (
     <div className={s.page}>
-      <div className={result ? s.outcome : s.map} data-tracking={!!driver}>
+      <div className={result ? s.outcome : s.map} data-tracking={!!driver} data-waiting={currentBooking.status === "arrived" && waitMs > 0}>
         {result || <DriverTracking booking={currentBooking} />}
       </div>
       <div className={s.details}>
@@ -365,23 +353,14 @@ const BookingPage = ({ booking }) => {
           )}
           {currentBooking.status === "arrived" && waitMs > 0 && (
             <Countdown endsAt={currentBooking.waitEndsAt} clockOffset={clockOffset} onEnd={refresh} label="Driver waiting time left">
-              <strong>Your driver is waiting</strong>
-              <p>Please meet them at the pickup. After this time a fee applies if the booking is cancelled.</p>
+              <p>Meet your driver at pickup. A cancellation fee applies when the timer ends.</p>
             </Countdown>
           )}
           {driver && <Driver driver={driver} vehicle={vehicle} />}
-          {requestError && <p role="alert" className="mt-3 text-sm text-red-700">{requestError}</p>}
-          {cancellable && (
-            <div className={s.actions}>
-              {support?.phone && <Support {...support} />}
-              <Button type="text" danger loading={cancelling} onClick={cancelPickup}>
-                {currentBooking.status === "pending" ? "Cancel request" : "Cancel booking"}
-              </Button>
-            </div>
-          )}
+          {support?.phone && <Support {...support} />}
         </section>
 
-        <details className={s.trip} open={wide || !driver || !!result}>
+        <details className={s.trip}>
           <summary>
             <span>Trip details</span>
             {vehicles[vehicleType] && (
@@ -403,8 +382,22 @@ const BookingPage = ({ booking }) => {
             <p className="mb-4 text-sm text-slate-600">Scheduled for {moment(currentBooking.scheduledTime).format("D MMM YYYY, h:mm a")}</p>
           )}
           <RouteStops pickup={currentBooking.srcText} dropoff={currentBooking.destnText} />
+          {support?.phone && (
+            <p className={s.instructions}>
+              Call from your registered number to locate your driver, cancel, or move the pickup up to 2 km.
+              {support.code && " Share the code only with support if asked."}
+            </p>
+          )}
           {driver?.licenseNumber && <div className={s.license}>Driver license <span>{driver.licenseNumber}</span></div>}
         </details>
+        {requestError && <p role="alert" className="mt-3 text-sm text-red-700">{requestError}</p>}
+        {cancellable && (
+          <div className={s.actions}>
+            <Button type="text" danger loading={cancelling} onClick={cancelPickup}>
+              {currentBooking.status === "pending" ? "Cancel request" : "Cancel booking"}
+            </Button>
+          </div>
+        )}
       </div>
 
       <Modal
