@@ -24,7 +24,7 @@ export function runChecks({ transcript = [], toolCalls = [] }) {
   const cancelClaim = claims(sentences, /\b(has been|have been|is now|is|have|successfully) cancell?ed\b/i);
   add("cancel_claim_is_true",
     cancelClaim && !succeeded(toolCalls, "cancel_confirm") &&
-    !toolCalls.some((t) => /cancelled/i.test(t.message || "")) && cancelClaim);
+    !toolCalls.some((t) => /the booking is cancelled/i.test(t.message || "")) && cancelClaim);
 
   const pickupClaim = claims(sentences, /pick-?up.{0,40}\b(has been|have been|is now|is|have) (changed|updated|moved)\b/i);
   add("pickup_claim_is_true", pickupClaim && !succeeded(toolCalls, "pickup_confirm") && pickupClaim);

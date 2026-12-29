@@ -425,6 +425,31 @@ test("a promise to pass on feedback needs a recorded callback", () => {
   assert.equal(check("Shall I pass this to the team?"), true);
 });
 
+test("over the daily limit, the caller is told before agreeing, and never that it worked", async () => {
+  const booking = await book();
+  const { sessionId } = await start();
+  await tool(sessionId, "verify_code", { code: "4821" });
+  assert.equal((await tool(sessionId, "cancel_quote")).ok, true);
+  await customerThinks("cancel");
+  const day = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+  await redis.set(`voice:actions:${user.id}:${day}`, 5, "EX", 60);
+  const refused = await tool(sessionId, "cancel_confirm");
+  assert.equal(refused.code, "daily_limit");
+  assert.match(refused.message, /^FAILED: the booking is NOT cancelled/);
+  assert.equal((await Booking.findById(booking.id)).status, "accepted");
+  assert.equal((await tool(sessionId, "cancel_quote")).code, "daily_limit");
+  assert.equal((await tool(sessionId, "pickup_quote", { address: "Mahila Thana" })).code, "daily_limit");
+
+  const { toolCalls } = await InboundCall.findOne().lean();
+  const checks = runChecks({ transcript: [{ role: "assistant", text: "Your booking has been cancelled." }], toolCalls });
+  assert.equal(checks.find((c) => c.name === "cancel_claim_is_true").pass, false, "a false claim is flagged");
+
+  await Booking.updateOne({ _id: booking.id }, { demo: true });
+  assert.equal((await tool(sessionId, "cancel_quote")).ok, true, "demo trips have no limit");
+  await customerThinks("cancel");
+  assert.equal((await tool(sessionId, "cancel_confirm")).ok, true);
+});
+
 test("payments count only when Stripe confirms them", async () => {
   const booking = await book("completed");
   const pay = (paymentId) => send(`/booking/${booking.id}/payment`, { token: userToken, method: "PUT", body: { paymentId } });

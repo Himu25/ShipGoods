@@ -11,7 +11,6 @@ import { useStripe, useElements, CardElement } from "@stripe/react-stripe-js";
 import RatingComponent from "./RateBookings";
 import { ClockCircleOutlined } from "@ant-design/icons";
 import moment from "moment";
-import toast from "react-hot-toast";
 import RouteStops from "../delivery/RouteStops";
 import { VehicleArt, vehicles } from "../delivery/Vehicle";
 import { FiChevronLeft, FiPhoneCall, FiChevronDown, FiFileText, FiClock, FiNavigation, FiCheck, FiPlay, FiChevronRight } from "react-icons/fi";
@@ -181,15 +180,6 @@ const BookingPage = ({ booking }) => {
     const handlePickupChange = (data) => {
       if (data.bookingId !== booking._id) return;
       refresh();
-      // The full address is in Trip details; an alert only needs the place.
-      const place = String(data.srcText || "").split(/[,(]/)[0].trim();
-      toast.success(
-        <span className={s.toast}>
-          <strong>Pickup updated</strong>
-          {place && <span>{place}</span>}
-        </span>,
-        { id: "pickup-changed", duration: 4000 }
-      );
     };
 
     // Catch up on arrival, pickup changes or a demo ending while offline.

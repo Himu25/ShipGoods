@@ -57,6 +57,9 @@ const indiaTime = (date) => new Date(date).toLocaleString("en-IN", {
 });
 const shortPlace = (text) => String(text || "unknown").split(",").slice(0, 2).join(",").trim();
 
+/** Nobody knows a district road by a code like "MDR 160E". */
+const roadName = (via) => via && !/^(MDR|ODR|VR)\s*-?\d/i.test(via);
+
 /** Trip has a driver who is moving for this customer right now. */
 const onTheMove = (booking) => {
   const { status } = offerState(booking);
@@ -95,7 +98,7 @@ async function tripStatus({ booking, redis }) {
   const who = list([
     `Status: ${statusWords(booking)}.`,
     driver.driverFirstName && `Driver: ${driver.driverFirstName}.`,
-    vehicle.available && `Vehicle: ${vehicle.model} (${vehicle.vehicleType}), number ${vehicle.numberPlate}; in Hindi say it as "${spokenPlate(vehicle.numberPlate)}".`,
+    vehicle.available && `Vehicle: ${vehicle.model} (${vehicle.vehicleType}), number ${vehicle.numberPlate}; only if they ask for the number, say it as "${spokenPlate(vehicle.numberPlate)}".`,
   ]);
   if (booking.status === "arrived") return yes(who);
   const eta = await getDestinationETA(booking, redis);
@@ -105,7 +108,7 @@ async function tripStatus({ booking, redis }) {
     `Reaches the ${eta.headingTo} in about ${minutes(eta.etaMinutes)}. Say the minutes; only if they ask for the clock time, it is ${eta.arrivalTime}.`,
     `Distance left: ${(eta.remainingMeters / 1000).toFixed(1)} km; in Hindi say "${spokenDistance(eta.remainingMeters)}".`,
     eta.liveTraffic
-      ? `Traffic is ${eta.trafficCondition}${eta.delayMinutes ? `, adding about ${minutes(eta.delayMinutes)}` : ""}${eta.via ? `, via ${eta.via}` : ""}.`
+      ? `Traffic is ${eta.trafficCondition}${eta.delayMinutes ? `, adding about ${minutes(eta.delayMinutes)}` : ""}${roadName(eta.via) ? `, via ${eta.via}` : ""}.`
       : "Live traffic isn't available, so this is an estimate from usual road speeds.",
   ]));
 }
@@ -231,16 +234,22 @@ async function takeQuote(redis, call, action) {
   return { quote };
 }
 
-async function withinDailyLimit(redis, userId) {
-  const day = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
-  const key = `voice:actions:${userId}:${day}`;
+const actionsKey = (userId) =>
+  `voice:actions:${userId}:${new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10)}`;
+/** Checked before a quote, so nobody agrees to a change that is then refused. */
+const limitReached = async (redis, booking) =>
+  !booking.demo && Number(await redis.get(actionsKey(booking.userId))) >= ACTIONS_PER_DAY;
+async function withinDailyLimit(redis, booking) {
+  if (booking.demo) return true; // demo trips cost nothing and are repeated often
+  const key = actionsKey(booking.userId);
   const used = await redis.incr(key);
   if (used === 1) await redis.expire(key, 2 * 86400);
   return used <= ACTIONS_PER_DAY;
 }
-const overLimit = () => no("daily_limit", "The daily limit for changes by phone is reached. Offer a callback.");
+const overLimit = () => no("daily_limit", "The daily limit for changes by phone is reached. The customer can still do this in the app. Say so, or offer a callback.");
 
 async function cancelQuote({ booking, call, redis }) {
+  if (await limitReached(redis, booking)) return overLimit();
   const quote = cancellationQuote(booking);
   if (!quote.allowed) return no("not_cancellable", quote.message);
   await saveQuote(redis, call, "cancel", { fee: quote.fee });
@@ -252,10 +261,10 @@ async function cancelQuote({ booking, call, redis }) {
   ]));
 }
 
-async function cancelConfirm({ call, redis }) {
+async function cancelConfirm({ booking: current, call, redis }) {
   const { quote, error } = await takeQuote(redis, call, "cancel");
   if (error) return error;
-  if (!(await withinDailyLimit(redis, call.userId))) return overLimit();
+  if (!(await withinDailyLimit(redis, current))) return overLimit();
   try {
     const booking = await cancelBooking({ bookingId: call.bookingId, userId: call.userId, acceptedFee: quote.fee, source: "voice" });
     return yes(`The booking is cancelled. Fee: ${rupees(booking.cancellationFee)}.${booking.cancellationFee ? " It can be paid in the app." : ""}`);
@@ -274,6 +283,7 @@ async function pickupQuote({ booking, call, redis }, { address }) {
   if (booking.status !== "accepted") {
     return no("too_late", "The driver is already at the pickup, so it can't be changed. Offer to connect the call to the driver.");
   }
+  if (await limitReached(redis, booking)) return overLimit();
   const text = cleanText(address, 200);
   if (text.length < 4) return no("need_address", "Ask for the new pickup: a landmark or building, and the area.");
   const now = pickupLatLng(booking.src);
@@ -300,10 +310,10 @@ async function pickupQuote({ booking, call, redis }, { address }) {
   ]));
 }
 
-async function pickupConfirm({ call, redis }) {
+async function pickupConfirm({ booking: current, call, redis }) {
   const { quote, error } = await takeQuote(redis, call, "pickup");
   if (error) return error;
-  if (!(await withinDailyLimit(redis, call.userId))) return overLimit();
+  if (!(await withinDailyLimit(redis, current))) return overLimit();
   const booking = await applyPickupChange({ bookingId: call.bookingId, userId: call.userId, change: quote.change });
   return yes(`The pickup is changed to ${shortPlace(booking.srcText)}, and the driver's map is updated. New fare: ${rupees(booking.price)}.`);
 }
@@ -396,6 +406,11 @@ async function guard(tool, name, call, args, redis) {
   return null;
 }
 
+const NOT_DONE = {
+  cancel_confirm: "FAILED: the booking is NOT cancelled. Tell the customer that.",
+  pickup_confirm: "FAILED: the pickup is NOT changed. Tell the customer that.",
+};
+
 const loggable = (args) => Object.fromEntries(
   Object.entries(args).slice(0, 10).map(([key, value]) => [key.replace(/[.$]/g, "_"), cleanText(value, 500)])
 );
@@ -427,6 +442,8 @@ export async function runTool({ name, args = {}, call, redis, io }) {
       result = no("internal_error", "This isn't working right now. Say so honestly, and offer a callback.");
     }
   }
+  // Said first, because the agent once announced a refused cancellation as done.
+  if (!result.ok && NOT_DONE[name]) result = { ...result, message: `${NOT_DONE[name]} ${result.message}` };
   await InboundCall.updateOne(
     { _id: call._id },
     { $push: { toolCalls: {
