@@ -20,8 +20,8 @@ import { getIO } from "./socketService.js";
 
 const OSRM = "https://router.project-osrm.org/route/v1/driving";
 const TICK_MS = 1000;
-const START_METERS = [2000, 2500];
-const MAX_DRIVE_METERS = 3000; // about 5 minutes; long detours are cut short
+const START_METERS = [1500, 1800];
+const MAX_DRIVE_METERS = 2500; // 2-3 minutes; long detours are cut short
 const MAX_DEMO_MS = 20 * 60 * 1000;
 const ACTIVE = ["accepted", "arrived"];
 
