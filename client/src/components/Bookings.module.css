@@ -1,0 +1,166 @@
+.page {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+.title {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.title h1 {
+  margin: 0;
+  font-size: 24px;
+}
+
+.filters {
+  display: flex;
+  gap: 8px;
+}
+
+.filters button {
+  padding: 6px 12px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  background: #fff;
+  color: #222;
+  cursor: pointer;
+}
+
+.filters button[aria-pressed="true"] {
+  border-color: #222;
+  background: #222;
+  color: #fff;
+}
+
+.list {
+  display: grid;
+  gap: 12px;
+}
+
+.card {
+  padding: 16px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  background: #fff;
+  color: #222;
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.cardHeader h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.cardHeader time {
+  font-size: 13px;
+  color: #666;
+}
+
+.art {
+  display: flex;
+  justify-content: center;
+  width: 64px;
+  flex-shrink: 0;
+}
+
+.art svg {
+  width: 100%;
+}
+
+.status {
+  margin-left: auto;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  background: #eee;
+  color: #444;
+}
+
+.status[data-tone="pending"] {
+  background: #fff3cd;
+  color: #7a5b00;
+}
+
+.status[data-tone="active"] {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.status[data-tone="delivered"] {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.status[data-tone="cancelled"] {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.schedule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: #555;
+}
+
+.footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #eee;
+}
+
+.footer p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #666;
+}
+
+.primary,
+.secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid #222;
+  border-radius: 6px;
+  font-size: 14px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.primary {
+  background: #222;
+  color: #fff;
+}
+
+.secondary {
+  background: #fff;
+  color: #222;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 48px 16px;
+  text-align: center;
+}
