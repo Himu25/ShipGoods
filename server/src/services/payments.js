@@ -21,7 +21,7 @@ export class PaymentError extends Error {
 /** Rupees the customer owes now: the fare once delivered, or the fee on a
  * booking cancelled late. */
 export function amountDue(booking) {
-  if (booking.paidAt) return 0;
+  if (booking.demo || booking.paidAt) return 0;
   if (booking.status === "completed") return booking.price || 0;
   if (booking.status === "cancelled") return booking.cancellationFee || 0;
   return 0;

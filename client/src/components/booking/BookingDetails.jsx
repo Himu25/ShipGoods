@@ -64,15 +64,12 @@ function StatusArt({ type }) {
   );
 }
 
-const demoStages = [["accepted", "On the way"], ["arrived", "At pickup"], ["cancelled", "Demo ended"]];
-
-function Timeline({ status, demo }) {
-  const steps = demo ? demoStages : stages;
-  const current = steps.findIndex(([key]) => key === status);
+function Timeline({ status }) {
+  const current = stages.findIndex(([key]) => key === status);
   if (current < 0) return null;
   return (
-    <ol className={s.timeline} aria-label={demo ? "Demo stages" : "Delivery stages"}>
-      {steps.map(([key, label], index) => (
+    <ol className={s.timeline} aria-label="Delivery stages">
+      {stages.map(([key, label], index) => (
         <li key={key} aria-current={index === current ? "step" : undefined} data-done={index <= current}>
           <span aria-hidden="true">{index < current && <FiCheck />}</span>{label}
         </li>
@@ -131,7 +128,8 @@ const BookingPage = ({ booking }) => {
   const [clockOffset, setClockOffset] = useState(0);
   const [cancelling, setCancelling] = useState(false);
   const [requestError, setRequestError] = useState("");
-  const [demoPrompt, setDemoPrompt] = useState(false);
+  const [demoPrompt, setDemoPrompt] = useState(null);
+  const endPrompt = demoPrompt === "end";
   const [startingDemo, setStartingDemo] = useState(false);
   const bookingUrl = process.env.NEXT_PUBLIC_API_BASE_URL + "/api/booking/" + booking._id;
   const stripe = useStripe();
@@ -186,10 +184,13 @@ const BookingPage = ({ booking }) => {
       toast.success("Pickup changed to " + data.srcText);
     };
 
+    // Catch up on arrival, pickup changes or a demo ending while offline.
+    socket.on("connect", refresh);
     socket.on("statusUpdated", handleStatusUpdate);
     socket.on("pickupChanged", handlePickupChange);
 
     return () => {
+      socket.off("connect", refresh);
       socket.off("statusUpdated", handleStatusUpdate);
       socket.off("pickupChanged", handlePickupChange);
     };
@@ -230,12 +231,13 @@ const BookingPage = ({ booking }) => {
         setRequestError(quote.message);
         return;
       }
-      if (currentBooking.status !== "pending" && !(await confirmCancel(quote.fee))) return;
+      if (!isDemo && currentBooking.status !== "pending" && !(await confirmCancel(quote.fee))) return;
       const { data } = await axios.put(bookingUrl + "/cancel", { acceptedFee: quote.fee }, { timeout: 10000 });
       setCurrentBooking((previous) => ({ ...previous, ...data.booking, driverId: previous.driverId, vehicleId: previous.vehicleId }));
     } catch (err) {
       setRequestError(err.response?.data?.message || "Couldn’t cancel. Please try again.");
     } finally {
+      setDemoPrompt(null);
       setCancelling(false);
     }
   }
@@ -251,7 +253,7 @@ const BookingPage = ({ booking }) => {
       await refresh(); // a real driver may have accepted meanwhile
       setRequestError(err.response?.data?.message || "Couldn’t start the demo. Please try again.");
     } finally {
-      setDemoPrompt(false);
+      setDemoPrompt(null);
       setStartingDemo(false);
     }
   }
@@ -260,14 +262,14 @@ const BookingPage = ({ booking }) => {
     Modal.confirm({
       centered: true,
       autoFocusButton: "cancel",
-      title: isDemo ? "End this demo?" : "Cancel this booking?",
+      title: "Cancel this booking?",
       content: fee
         ? `The driver has arrived and waited, so a ₹${fee} cancellation fee applies.`
-        : isDemo ? "Tracking will stop. You won’t be charged." : "Your driver has already accepted. Cancelling now is free.",
-      okText: isDemo ? "End demo" : fee ? `Cancel and pay ₹${fee}` : "Cancel booking",
+        : "Your driver has already accepted. Cancelling now is free.",
+      okText: fee ? `Cancel and pay ₹${fee}` : "Cancel booking",
       okButtonProps: { danger: true, style: { minHeight: 44 } },
       cancelButtonProps: { style: { minHeight: 44 } },
-      cancelText: isDemo ? "Keep watching" : "Keep booking",
+      cancelText: "Keep booking",
       onOk: () => resolve(true),
       onCancel: () => resolve(false),
     });
@@ -397,16 +399,15 @@ const BookingPage = ({ booking }) => {
   const { status, price, distance, duration, offerExpiresAt, waitEndsAt } = currentBooking;
   const waiting = status === "arrived" && waitMs > 0;
   const title = awaitingStart ? "Scheduled pickup" : STATUS_LABEL[status] || status;
-  const hint = isDemo
-    ? status === "arrived" ? "The demo will end shortly." : "Simulated pickup. No charge."
-    : guidance[status];
+  const hint = isDemo && status === "arrived" ? "Waiting at the pickup point."
+    : isDemo && status === "accepted" ? "Heading to your pickup point." : guidance[status];
   const fare = Number(price).toLocaleString("en-IN", { style: "currency", currency: "INR" });
   return (
     <div className={s.page}>
       <div className={result ? s.outcome : s.map} data-tracking={!!driver} data-waiting={waiting}>
         {result || <DriverTracking booking={currentBooking} />}
       </div>
-      <div className={s.details} data-demo={isDemo}>
+      <div className={s.details}>
         <Link href="/user/bookings" className={s.back} data-overlay={!result}>
           <FiChevronLeft aria-hidden="true" /> My bookings
         </Link>
@@ -414,7 +415,7 @@ const BookingPage = ({ booking }) => {
           <section className={s.status} aria-label="Delivery status">
             <div className={s.headline} aria-live="polite">
               <div>
-                {isDemo && <span className={s.demoTag}><FiPlay aria-hidden="true" /> Demo mode</span>}
+                {isDemo && <span className={s.demoTag}><FiPlay aria-hidden="true" /> Demo</span>}
                 <h1>{title}</h1>
                 {!result && <p>{hint}</p>}
               </div>
@@ -425,9 +426,9 @@ const BookingPage = ({ booking }) => {
                 Driver response time left
               </Countdown>
             )}
-            {!isDemo && waiting && (
-              <Countdown compact endsAt={waitEndsAt} clockOffset={clockOffset} onEnd={refresh} label="Free waiting time left">
-                Free cancellation ends in
+            {waiting && (
+              <Countdown compact endsAt={waitEndsAt} clockOffset={clockOffset} onEnd={refresh} label={isDemo ? "Pickup wait remaining" : "Free waiting time left"}>
+                {isDemo ? "Pickup wait remaining" : "Free cancellation ends in"}
               </Countdown>
             )}
             {!isDemo && status === "arrived" && !waiting && waitEndsAt && (
@@ -438,7 +439,7 @@ const BookingPage = ({ booking }) => {
 
         {canDemo && (
           <button type="button" className={s.demo} aria-haspopup="dialog" disabled={startingDemo || cancelling}
-            onClick={() => setDemoPrompt(true)}>
+            onClick={() => setDemoPrompt("start")}>
             <span className={s.play}><FiPlay aria-hidden="true" /></span>
             <span>
               <strong>Try a demo driver</strong>
@@ -447,16 +448,31 @@ const BookingPage = ({ booking }) => {
             <FiChevronRight aria-hidden="true" />
           </button>
         )}
-        <Modal open={demoPrompt && canDemo} centered width={400}
-          title="Switch to a demo driver?" footer={null} onCancel={() => setDemoPrompt(false)}
-          closable={!startingDemo} maskClosable={!startingDemo} keyboard={!startingDemo}>
+        <Modal
+          className={s.demoModal} centered width={408} footer={null}
+          open={(demoPrompt === "start" && canDemo) || (endPrompt && isDemo && cancellable)}
+          title={<>
+            <StatusArt type={vehicleType} />
+            <span>{endPrompt ? "End this demo?" : "Try a demo driver?"}</span>
+          </>}
+          onCancel={() => setDemoPrompt(null)}
+          closable={!startingDemo && !cancelling} maskClosable={!startingDemo && !cancelling}
+          keyboard={!startingDemo && !cancelling}
+        >
           <div className={s.demoPrompt}>
-            <p>This stops the search for a real driver. You’ll see a simulated driver travel to your pickup on the map.</p>
-            <p>No goods will be picked up and you won’t be charged.</p>
-            <Button type="primary" block loading={startingDemo} onClick={startDemo}>
-              {startingDemo ? "Starting demo…" : "Start demo"}
+            {endPrompt ? (
+              <p>Live tracking will stop. You won’t be charged.</p>
+            ) : (
+              <p>Starting a demo stops your real driver search. You’ll see a simulated {vehicles[vehicleType]?.toLowerCase() || "vehicle"} approach your pickup. No goods will be collected or payment taken.</p>
+            )}
+            <Button type="primary" block loading={startingDemo || cancelling} danger={endPrompt}
+              onClick={endPrompt ? cancelPickup : startDemo}>
+              {endPrompt ? "End demo" : startingDemo ? "Starting demo…" : "Start demo"}
             </Button>
-            <Button block disabled={startingDemo} onClick={() => setDemoPrompt(false)}>Keep searching</Button>
+            <Button block disabled={startingDemo || cancelling}
+              onClick={() => setDemoPrompt(null)}>
+              {endPrompt ? "Keep watching" : "Keep searching"}
+            </Button>
           </div>
         </Modal>
         {requestError && <p role="alert" className={s.error}>{requestError}</p>}
@@ -471,12 +487,12 @@ const BookingPage = ({ booking }) => {
         <details className={s.trip} onToggle={revealTrip}>
           <summary>
             <FiFileText aria-hidden="true" />
-            {isDemo ? "Demo details" : "Trip details"}
-            <span className={s.fare}>{isDemo ? "No charge" : fare}</span>
+            Trip details
+            <span className={s.fare}>{fare}</span>
             <FiChevronDown aria-hidden="true" />
           </summary>
           <div className={s.tripBody}>
-            {!(isDemo && isCancelled && currentBooking.cancelledBy) && <Timeline status={status} demo={isDemo} />}
+            <Timeline status={status} />
             <div className={s.stats}>
               {vehicles[vehicleType] && (
                 <span>
@@ -484,8 +500,8 @@ const BookingPage = ({ booking }) => {
                   {vehicles[vehicleType]}
                 </span>
               )}
-              {!isDemo && Number(distance) > 0 && <span><FiNavigation aria-hidden="true" />{Number(distance)} km</span>}
-              {!isDemo && Number(duration) > 0 && <span><FiClock aria-hidden="true" />{Math.max(1, Math.round(Number(duration) / 60))} min</span>}
+              {Number(distance) > 0 && <span><FiNavigation aria-hidden="true" />{Number(distance)} km</span>}
+              {Number(duration) > 0 && <span><FiClock aria-hidden="true" />{Math.max(1, Math.round(Number(duration) / 60))} min</span>}
             </div>
             {currentBooking.isScheduled && (
               <p className="mb-4 text-sm text-slate-600">Scheduled for {moment(currentBooking.scheduledTime).format("D MMM YYYY, h:mm a")}</p>
@@ -493,11 +509,11 @@ const BookingPage = ({ booking }) => {
             <RouteStops pickup={currentBooking.srcText} dropoff={currentBooking.destnText} />
             <dl className={s.reference}>
               <div><dt>Booking ID</dt><dd>#{String(currentBooking._id).slice(-8).toUpperCase()}</dd></div>
-              {!isDemo && driver?.licenseNumber && <div><dt>Driver license</dt><dd>{driver.licenseNumber}</dd></div>}
+              {driver?.licenseNumber && <div><dt>Driver license</dt><dd>{driver.licenseNumber}</dd></div>}
             </dl>
             {support?.phone && (
               <p className={s.instructions}>
-                Call from your registered number for help with {isDemo ? "the demo" : "this trip"}.
+                Call from your registered number for help with this trip.
                 {status === "accepted" && " You can move the pickup up to 2 km."}
                 {support.code && " Share the code only with support if asked."}
               </p>
@@ -506,7 +522,7 @@ const BookingPage = ({ booking }) => {
         </details>
         {cancellable && (
           <div className={s.actions}>
-            <Button type="text" danger loading={cancelling} disabled={startingDemo} onClick={cancelPickup}>
+            <Button type="text" danger loading={cancelling} disabled={startingDemo} onClick={isDemo ? () => setDemoPrompt("end") : cancelPickup}>
               {isDemo ? "End demo" : status === "pending" ? "Cancel request" : "Cancel booking"}
             </Button>
           </div>

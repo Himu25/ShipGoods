@@ -10,6 +10,7 @@ import {
   lerp,
   lerpAngle,
   projectOnRoute,
+  roadGlide,
 } from "@/utils/geo";
 
 const JUMP_SNAP_METERS = 400; // a jump bigger than this snaps instead of gliding
@@ -77,6 +78,7 @@ export function SmoothMarker({ target, icon, posRef }) {
       const heading = target.heading ?? 0;
       state.current = {
         lat: target.latitude, lng: target.longitude, heading,
+        route: target.route, nextIndex: target.nextIndex,
         fromLat: target.latitude, fromLng: target.longitude, fromHeading: heading,
         toLat: target.latitude, toLng: target.longitude, toHeading: heading,
         start: now, duration: 0, lastUpdate: now, applied: false,
@@ -85,6 +87,7 @@ export function SmoothMarker({ target, icon, posRef }) {
     }
 
     if (
+      cur.route === target.route && cur.nextIndex === target.nextIndex &&
       Math.abs(cur.toLat - target.latitude) < 1e-7 &&
       Math.abs(cur.toLng - target.longitude) < 1e-7
     ) {
@@ -100,12 +103,15 @@ export function SmoothMarker({ target, icon, posRef }) {
     // A jump this big in one tick isn't the driver moving — it's bad data
     // (a reconnect gap, a GPS glitch, a swapped lat/lng). Snap straight to
     // it instead of gliding, so a data bug looks like what it is.
-    const snap =
+    const snap = cur.route !== target.route ||
       haversineMeters(cur.lat, cur.lng, target.latitude, target.longitude) > JUMP_SNAP_METERS;
     const gap = now - cur.lastUpdate;
 
     state.current = {
       ...cur,
+      glide: snap ? null : roadGlide(cur, target),
+      frame: now,
+      route: target.route, nextIndex: snap ? target.nextIndex : cur.nextIndex,
       fromLat: cur.lat, fromLng: cur.lng, fromHeading: cur.heading,
       toLat: target.latitude, toLng: target.longitude, toHeading: heading,
       start: now,
@@ -113,7 +119,7 @@ export function SmoothMarker({ target, icon, posRef }) {
       lastUpdate: now,
       applied: false,
     };
-  }, [target?.latitude, target?.longitude, target?.heading]);
+  }, [target?.latitude, target?.longitude, target?.heading, target?.route, target?.nextIndex]);
 
   useEffect(() => {
     let raf;
@@ -122,18 +128,28 @@ export function SmoothMarker({ target, icon, posRef }) {
       const s = state.current;
       const marker = markerRef.current;
       if (s && marker && !s.applied) {
-        const elapsed = now - s.start;
+        const elapsed = Math.max(0, now - s.start);
         // Linear position keeps chained glides at a constant speed.
         const t = s.duration <= 0 ? 1 : Math.min(1, elapsed / s.duration);
         const turn = s.duration <= 0 ? 1 : easeInOut(Math.min(1, elapsed / Math.min(TURN_MS, s.duration)));
-        s.lat = lerp(s.fromLat, s.toLat, t);
-        s.lng = lerp(s.fromLng, s.toLng, t);
-        s.heading = lerpAngle(s.fromHeading, s.toHeading, turn);
+        const point = s.glide?.(t);
+        s.lat = point?.lat ?? lerp(s.fromLat, s.toLat, t);
+        s.lng = point?.lng ?? lerp(s.fromLng, s.toLng, t);
+        // Ease the nose through a bend without smoothing the road itself.
+        if (point) {
+          const blend = 1 - Math.exp(-Math.max(0, now - s.frame) / 100);
+          s.heading = lerpAngle(s.heading, point.heading, blend);
+          s.frame = now;
+        } else {
+          s.heading = lerpAngle(s.fromHeading, s.toHeading, turn);
+        }
+        if (point) s.nextIndex = point.nextIndex;
         marker.setLatLng([s.lat, s.lng]);
-        if (posRef) posRef.current = { lat: s.lat, lng: s.lng };
+        if (posRef) posRef.current = { lat: s.lat, lng: s.lng, route: s.route, nextIndex: s.nextIndex };
         if (!carEl?.isConnected) carEl = marker.getElement()?.querySelector(".sg-veh");
         carEl?.style.setProperty("--h", `${s.heading}deg`);
-        s.applied = t >= 1 && turn >= 1;
+        const aligned = !point || Math.abs((s.heading - point.heading + 540) % 360 - 180) < 0.5;
+        s.applied = t >= 1 && turn >= 1 && aligned;
       }
       raf = requestAnimationFrame(tick);
     };
@@ -176,13 +192,15 @@ export function RemainingRoute({ route, posRef, styles, onOffRoute }) {
         (!lastDrawn ||
           Math.abs(lastDrawn.lat - pos.lat) > 1e-6 ||
           Math.abs(lastDrawn.lng - pos.lng) > 1e-6);
-      if (moved && route?.length > 1) {
+      if (moved && route?.length > 1 && (!pos.route || pos.route.points === route)) {
         lastDrawn = pos;
-        const hit = projectOnRoute(route, pos.lat, pos.lng, hint);
-        hint = hit.index;
-        const ahead = [[pos.lat, pos.lng], hit.point, ...route.slice(hit.index + 1)];
+        const hit = pos.route ? null : projectOnRoute(route, pos.lat, pos.lng, hint);
+        if (hit) hint = hit.index;
+        const ahead = hit
+          ? [[pos.lat, pos.lng], hit.point, ...route.slice(hit.index + 1)]
+          : [[pos.lat, pos.lng], ...route.slice(pos.nextIndex)];
         lineRefs.current.forEach((line) => line?.setLatLngs(ahead));
-        if (hit.dist > OFF_ROUTE_METERS && Date.now() - lastReroute.current > REROUTE_THROTTLE_MS) {
+        if (hit?.dist > OFF_ROUTE_METERS && Date.now() - lastReroute.current > REROUTE_THROTTLE_MS) {
           lastReroute.current = Date.now();
           onOffRoute?.();
         }
@@ -199,6 +217,7 @@ export function RemainingRoute({ route, posRef, styles, onOffRoute }) {
       key={i}
       ref={(el) => (lineRefs.current[i] = el)}
       positions={route}
+      smoothFactor={0}
       pathOptions={style}
     />
   ));

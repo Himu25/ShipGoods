@@ -27,6 +27,35 @@ export function bearingDegrees(lat1, lng1, lat2, lng2) {
 
 export const lerp = (a, b, t) => a + (b - a) * t;
 
+// Walk the vertices crossed between two GPS fixes by distance. The cursor
+// also lets a new fix interrupt a glide in the middle of a turn.
+export function roadGlide(from, to) {
+  if (!to.route || from.route !== to.route || from.nextIndex > to.nextIndex) return null;
+  const start = from.nextIndex;
+  const points = [
+    [from.lat, from.lng],
+    ...to.route.points.slice(start, to.nextIndex),
+    [to.latitude, to.longitude],
+  ];
+  const lengths = points.slice(1).map((p, i) => haversineMeters(...points[i], ...p));
+  const total = lengths.reduce((sum, length) => sum + length, 0);
+  return (t) => {
+    let remaining = total * t;
+    for (let i = 0; i < lengths.length; i++) {
+      if (remaining < lengths[i] && t < 1) {
+        const a = points[i], b = points[i + 1];
+        const fraction = remaining / lengths[i];
+        return {
+          lat: lerp(a[0], b[0], fraction), lng: lerp(a[1], b[1], fraction),
+          nextIndex: start + i, heading: bearingDegrees(...a, ...b),
+        };
+      }
+      remaining -= lengths[i];
+    }
+    return { lat: to.latitude, lng: to.longitude, nextIndex: to.nextIndex, heading: to.heading };
+  };
+}
+
 export function lerpAngle(from, to, t) {
   const diff = ((to - from + 540) % 360) - 180;
   return (from + diff * t + 360) % 360;

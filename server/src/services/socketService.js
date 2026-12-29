@@ -113,6 +113,7 @@ const initializeSocket = (server, redisClient, corsOrigin = "*") => {
       // document, so it has to be resolved here, once, at connect time.
       socket.data.userId = user._id.toString();
       socket.data.role = user.role;
+      socket.data.demo = decoded.demo === true;
       socket.data.driverId = user.driverId ? user.driverId.toString() : null;
       next();
     } catch (err) {
@@ -190,7 +191,7 @@ const initializeSocket = (server, redisClient, corsOrigin = "*") => {
       });
     });
 
-    socket.on("driverLocationUpdate", async ({ latitude, longitude, heading } = {}) => {
+    socket.on("driverLocationUpdate", async ({ latitude, longitude, heading, routeId, nextIndex } = {}) => {
       if (socket.data.role !== "driver" || !socket.data.driverId) return;
       const driverId = socket.data.driverId;
 
@@ -242,6 +243,7 @@ const initializeSocket = (server, redisClient, corsOrigin = "*") => {
           latitude,
           longitude,
           heading: typeof heading === "number" ? heading : 0,
+          ...(socket.data.demo && { routeId, nextIndex }),
           updatedAt: Date.now(),
         };
         await redisClient.set(
@@ -270,12 +272,18 @@ const initializeSocket = (server, redisClient, corsOrigin = "*") => {
       }
     });
 
-    socket.on("requestDriverLocation", async (driverId) => {
+    socket.on("requestDriverLocation", async (driverId, knownRouteId) => {
       try {
         if (!(await canTrackDriver(socket, redisClient, driverId))) return;
         const cached = await redisClient.get(`driver:${driverId}:location`);
         if (cached) {
-          socket.emit("locationUpdate", JSON.parse(cached));
+          const location = JSON.parse(cached);
+          if (location.routeId && location.routeId !== knownRouteId) {
+            const raw = await redisClient.get(`driver:${driverId}:demoRoute`);
+            const route = raw && JSON.parse(raw);
+            if (route?.id === location.routeId) location.route = route;
+          }
+          socket.emit("locationUpdate", location);
           return;
         }
         // Cache miss means no push in the last LOCATION_TTL_SEC — fall
@@ -285,6 +293,7 @@ const initializeSocket = (server, redisClient, corsOrigin = "*") => {
         if (driver?.currentLocation?.coordinates) {
           const [longitude, latitude] = driver.currentLocation.coordinates;
           socket.emit("locationUpdate", {
+            driverId,
             latitude,
             longitude,
             stale: true,

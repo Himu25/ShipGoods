@@ -267,37 +267,8 @@
   pointer-events: none;
 }
 
-/* Showcase bot: pulsing violet halo and an upright robot badge. */
-.sg-veh__halo {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 52px;
-  height: 52px;
-  margin: -26px 0 0 -26px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(139, 92, 246, 0.3) 0%, rgba(139, 92, 246, 0) 70%);
-  border: 2px solid rgba(139, 92, 246, 0.5);
-  animation: sg-pulse 1.8s ease-out infinite;
-}
-
-.sg-veh__badge {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 22px;
-  height: 22px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #a78bfa, #6d28d9);
-  border: 2px solid #fff;
-  box-shadow: 0 2px 6px rgba(76, 29, 149, 0.45);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .sg-me__pulse,
-  .sg-veh__halo,
   .sg-map-pill__dot {
     animation: none;
   }

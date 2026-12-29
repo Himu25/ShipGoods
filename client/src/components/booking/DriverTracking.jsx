@@ -12,7 +12,6 @@ import {
   pickupIcon,
   dropoffIcon,
   getLiveVehicleIcon,
-  BOT_ROUTE_LINE_STYLES,
   DEFAULT_CENTER,
   ROUTE_LINE_STYLES,
 } from "@/utils/mapIcons";
@@ -63,7 +62,8 @@ const DriverTracking = ({ booking }) => {
   const lastSeenAt = useRef(null);
   const carPosRef = useRef(null);
   const socket = useSocket();
-  const isBot = booking?.driverId?.demo === "bot";
+  const isDemo = Boolean(booking.demo || booking.driverId?.demo === "bot");
+  const roadRef = useRef(null);
   const requestReroute = useCallback(() => setRerouteTick((n) => n + 1), []);
 
   const pickup = useMemo(() => toLatLng(booking?.src?.coordinates), [booking?.src?.coordinates]);
@@ -80,7 +80,12 @@ const DriverTracking = ({ booking }) => {
     if (pending) return pickup;
     return driverPos ? [driverPos.latitude, driverPos.longitude] : null;
   }, [pending, pickup, driverPos]);
-  const route = useRoadRoute(arrived ? null : driverLatLng, target, `${phaseKey}|${rerouteTick}`);
+  const liveRoute = useRoadRoute(arrived || isDemo ? null : driverLatLng, target, `${phaseKey}|${rerouteTick}`);
+  // A demo has an authoritative route. Don't show the previous road while
+  // the booking and the socket catch up after a pickup change.
+  const samePickup = target && driverPos?.route?.pickup &&
+    haversineMeters(...target, ...driverPos.route.pickup) <= 1;
+  const route = isDemo ? (samePickup ? driverPos.route : null) : liveRoute;
 
   useEffect(() => {
     if (!socket || !booking?.driverId?._id) return;
@@ -90,7 +95,10 @@ const DriverTracking = ({ booking }) => {
     if (TERMINAL_STATUSES.includes(booking?.status)) return;
 
     const driverId = booking.driverId._id;
-    socket.emit("requestDriverLocation", driverId);
+    let requestedId;
+    const requestLocation = () => {
+      if (socket.connected) socket.emit("requestDriverLocation", driverId, roadRef.current?.id);
+    };
 
     const handleLocationUpdate = (location) => {
       if (typeof location?.latitude !== "number" || typeof location?.longitude !== "number") {
@@ -98,6 +106,18 @@ const DriverTracking = ({ booking }) => {
       }
       // A customer with two trips gets both drivers' positions.
       if (location.driverId && location.driverId !== driverId) return;
+      const prev = prevLoc.current;
+      if (prev?.updatedAt && location.updatedAt && location.updatedAt < prev.updatedAt) return;
+      if (isDemo && location.routeId && location.routeId !== roadRef.current?.id) {
+        if (location.route?.id !== location.routeId || !location.route.points?.length) {
+          if (requestedId !== location.routeId) {
+            requestedId = location.routeId;
+            requestLocation();
+          }
+          return;
+        }
+        roadRef.current = location.route;
+      }
 
       // Record "we heard something" before the jitter filter below can
       // bail out early — a stationary driver still counts as live signal,
@@ -107,8 +127,11 @@ const DriverTracking = ({ booking }) => {
       setServerStale(!!location.stale);
       setNoSignal(false);
 
-      const prev = prevLoc.current;
-      if (
+      if (isDemo) {
+        if (!location.routeId || !Number.isInteger(location.nextIndex)) return;
+        if (prev?.route === roadRef.current && prev.nextIndex === location.nextIndex &&
+            prev.latitude === location.latitude && prev.longitude === location.longitude) return;
+      } else if (
         prev &&
         Math.abs(prev.latitude - location.latitude) < JITTER_DEGREES &&
         Math.abs(prev.longitude - location.longitude) < JITTER_DEGREES
@@ -123,13 +146,18 @@ const DriverTracking = ({ booking }) => {
           : 0;
       }
 
-      const next = { latitude: location.latitude, longitude: location.longitude, heading };
+      const next = {
+        latitude: location.latitude, longitude: location.longitude, heading, updatedAt: location.updatedAt,
+        ...(isDemo && { route: roadRef.current, nextIndex: location.nextIndex }),
+      };
       prevLoc.current = next;
       setDriverPos(next);
     };
 
     socket.on("locationUpdate", handleLocationUpdate);
-    const intervalId = setInterval(() => socket.emit("requestDriverLocation", driverId), 2000);
+    socket.on("connect", requestLocation);
+    requestLocation();
+    const intervalId = setInterval(requestLocation, 2000);
 
     // A frozen marker and a dead feed look identical without this — check
     // periodically whether *anything* has arrived recently (push or poll
@@ -142,8 +170,9 @@ const DriverTracking = ({ booking }) => {
       clearInterval(intervalId);
       clearInterval(watchdogId);
       socket.off("locationUpdate", handleLocationUpdate);
+      socket.off("connect", requestLocation);
     };
-  }, [socket, booking?.driverId?._id, booking?.status]);
+  }, [socket, booking?.driverId?._id, booking?.status, isDemo]);
 
   // Fit only the road ahead. The compact map zooms in as the remaining
   // distance halves, while an expanded map stays where the user moved it.
@@ -151,9 +180,15 @@ const DriverTracking = ({ booking }) => {
     const points = [target, driverLatLng].filter(Boolean);
     const road = route?.points;
     if (!driverLatLng || !road || road.length < 2) return points;
-    const start = pending ? 0 : projectOnRoute(road, ...driverLatLng, 0).index + 1;
+    // Include the visible car during a glide so a zoom step cannot leave
+    // it outside the frame after a delayed GPS fix.
+    const car = carPosRef.current;
+    if (car?.route === route) {
+      return points.concat([[car.lat, car.lng]], road.slice(car.nextIndex));
+    }
+    const start = pending ? 0 : driverPos?.nextIndex ?? projectOnRoute(road, ...driverLatLng, 0).index + 1;
     return points.concat(road.slice(start));
-  }, [target, driverLatLng, pending, route]);
+  }, [target, driverLatLng, pending, route, driverPos?.nextIndex]);
   const distance = !pending && target && driverLatLng
     ? haversineMeters(...driverLatLng, ...target) : null;
   const zoomStep = preview && distance != null ? Math.floor(Math.log2(Math.max(32, distance))) : 0;
@@ -163,10 +198,10 @@ const DriverTracking = ({ booking }) => {
     : arrived ? "Driver has arrived" : "Heading to pickup";
   const destination = goingToDropoff || pending ? booking.destnText : booking.srcText;
   const reserveWarning = preview && !pending && !!warning;
-  const fitKey = [phaseKey, !!driverPos, !!route, rerouteTick, zoomStep, reserveWarning].join("|");
+  const fitKey = [phaseKey, !!driverPos, route?.id || !!route, rerouteTick, zoomStep, reserveWarning].join("|");
 
   return (
-    <ExpandableMap display={display} title={heading} subtitle={(!pending && warning) || destination}>
+    <ExpandableMap display={display} title={isDemo ? "Demo · " + heading : heading} subtitle={(!pending && warning) || destination}>
       <div className={s.canvas}>
         <BaseMap
           key={preview ? "preview" : "interactive"}
@@ -183,20 +218,19 @@ const DriverTracking = ({ booking }) => {
           animateFit={false}
         >
           {pending && <RouteLine points={route?.points} styles={ROUTE_LINE_STYLES} />}
-          {!pending && !arrived && (
+          <SmoothMarker
+            target={driverPos}
+            icon={getLiveVehicleIcon(booking.vehicleId?.type || booking.vehicleType)}
+            posRef={carPosRef}
+          />
+          {!pending && (!arrived || isDemo) && (
             <RemainingRoute
               route={route?.points}
               posRef={carPosRef}
-              styles={isBot ? BOT_ROUTE_LINE_STYLES : ROUTE_LINE_STYLES}
+              styles={ROUTE_LINE_STYLES}
               onOffRoute={requestReroute}
             />
           )}
-
-          <SmoothMarker
-            target={driverPos}
-            icon={getLiveVehicleIcon(booking.vehicleId?.type || booking.vehicleType, isBot)}
-            posRef={carPosRef}
-          />
 
           {!goingToDropoff && <StopMarker point={pickup} vehicle={pending ? null : driverLatLng} />}
           {(goingToDropoff || pending) && <StopMarker point={dropoff} vehicle={pending ? null : driverLatLng} dropoff />}

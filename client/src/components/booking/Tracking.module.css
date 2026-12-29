@@ -40,7 +40,6 @@
   --accent: #164fea;
   --tint: #eaf2ff;
 }
-.details[data-demo=true] { --accent: #6335c5; --tint: #f0ebff; }
 .status { padding: 22px 2px 18px; }
 .headline {
   display: grid;
@@ -103,8 +102,11 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-bottom: 6px;
-  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 12px;
+  background: #e2ecff;
+  margin-bottom: 5px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--accent);
 }
@@ -117,26 +119,75 @@
   text-align: left;
   padding-block: 15px;
   width: 100%;
-  background: linear-gradient(105deg, #fff, #f5f1ff);
-  border-color: #e0d7fa;
+  background: linear-gradient(105deg, #fff, #eff6ff);
+  border-color: #d5e4ff;
 }
-.demo:hover { border-color: #bca6f7; }
+.demo:hover { border-color: #8bb6ff; }
 .demo:disabled { opacity: .6; }
-.demo strong { display: block; font-size: 16px; color: #291a53; font-weight: 680; letter-spacing: -.02em; }
-.demo span span { display: block; font-size: 13px; color: #60577a; margin-top: 2px; }
-.demo > svg { color: #6344ac; font-size: 20px; }
+.demo strong { display: block; font-size: 16px; color: #102244; font-weight: 680; letter-spacing: -.02em; }
+.demo span span { display: block; font-size: 13px; color: #516580; margin-top: 2px; }
+.demo > svg { color: var(--accent); font-size: 20px; }
 .play {
   display: grid;
   place-items: center;
   aspect-ratio: 1;
   border-radius: 50%;
-  background: #eae1ff;
-  color: #6734d3;
+  background: var(--tint);
+  color: var(--accent);
   padding-left: 2px;
 }
-.demoPrompt { display: grid; gap: 12px; color: #425470; padding-top: 4px; line-height: 1.5; }
-.demoPrompt button { min-height: 46px; border-radius: 12px; font-weight: 600; }
-.demoPrompt button:first-of-type { margin-top: 6px; background: #154fea; }
+.demoModal :global(.ant-modal-content) {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 24px;
+  background: linear-gradient(180deg, #e9f3ff, white 48%);
+  box-shadow: 0 18px 80px #081b4940;
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+.demoModal :global(.ant-modal-header) { background: transparent; margin: 0; }
+.demoModal :global(.ant-modal-title) {
+  display: grid;
+  justify-items: center;
+  gap: 15px;
+  padding: 24px 20px 0;
+  color: #0c2146;
+  font: inherit;
+  font-size: 24px;
+  font-weight: 750;
+  letter-spacing: -.04em;
+  line-height: 1.2;
+}
+.demoModal .art { justify-self: center; }
+.demoModal :global(.ant-modal-close) {
+  top: 8px;
+  right: 8px;
+  height: 44px;
+  width: 44px;
+  border-radius: 50%;
+  color: #405574;
+}
+.demoPrompt {
+  display: grid;
+  gap: 10px;
+  padding: 10px clamp(18px, 5vw, 28px) 24px;
+  text-align: center;
+  color: #516580;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.demoPrompt p { margin: 0 0 12px; text-wrap: pretty; }
+.demoPrompt button {
+  min-height: 48px;
+  border-radius: 13px;
+  font: inherit;
+  font-weight: 650;
+}
+.demoPrompt button:first-of-type:not(:global(.ant-btn-dangerous)) {
+  background: linear-gradient(115deg, #2162f4, #1244d7);
+  box-shadow: 0 5px 12px #154fea29;
+}
+.demoPrompt button:first-of-type:hover { filter: brightness(.94); }
+.demoPrompt button:last-child:not(:disabled) { color: #163568; border-color: #d6e0ef; }
 .demoEnd { display: grid; justify-items: center; text-align: center; padding: 44px 24px 28px; }
 .demoEnd .art { justify-self: center; margin-bottom: 18px; }
 .demoEnd a {
@@ -159,8 +210,6 @@
   gap: 22px;
   padding-block: 15px 16px;
 }
-.details[data-demo=true] .avatar { color: var(--accent); background: var(--tint); }
-.details[data-demo=true] .driver strong { border-left-color: var(--accent); }
 .driver + .support { border-top: 1px solid #e8edf5; }
 .support > div { text-align: center; }
 .support > div > span { display: block; color: #526581; font-size: 12px; line-height: 1.25; font-weight: 550; }
@@ -266,7 +315,6 @@
 .reference div { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; }
 .reference dt { color: #596b86; }
 .reference dd { text-align: right; font-weight: 600; }
-.details[data-demo=true] .fare { color: #087557; font-size: 14px; }
 .instructions, .notice { font-size: 13px; line-height: 1.5; color: #526581; }
 .instructions { margin: 10px 0 0; }
 .notice { margin-top: 10px; color: #98440d; }

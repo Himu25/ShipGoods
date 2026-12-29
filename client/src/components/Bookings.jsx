@@ -88,7 +88,7 @@ function BookingCard({ booking }) {
           )}
         </div>
         <div>
-          <h2>{vehicles[vehicleType] || "Delivery"}</h2>
+          <h2>{vehicles[vehicleType] || "Delivery"}{booking.demo && tracking && " · Demo"}</h2>
           <BookingTime value={booking.createdAt} />
         </div>
         <span className={s.status} data-tone={tone}>

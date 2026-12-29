@@ -13,16 +13,16 @@ import InboundCall from "../models/InboundCall.js";
 import User from "../models/User.js";
 import Vehicle from "../models/Vehicle.js";
 import getRedisClient from "../redisClient.js";
-import { clearActiveTrip } from "./activeTrip.js";
-import { notify } from "./bookings.js";
+import { ARRIVE_METERS, clearActiveTrip } from "./activeTrip.js";
+import { BookingError, notify } from "./bookings.js";
 import { bearingDegrees, haversineMeters, pickupLatLng } from "./geo.js";
 import { getIO } from "./socketService.js";
 
 const OSRM = "https://router.project-osrm.org/route/v1/driving";
 const TICK_MS = 1000;
-const START_METERS = [1500, 1800];
-const MAX_DRIVE_METERS = 2500; // 2-3 minutes; long detours are cut short
-const MAX_DEMO_MS = 20 * 60 * 1000;
+const START_METERS = [3000, 3600];
+const MAX_DRIVE_METERS = 4000;
+const MAX_DEMO_MS = 40 * 60 * 1000;
 const ACTIVE = ["accepted", "arrived"];
 
 const NAMES = [
@@ -39,17 +39,15 @@ const MODELS = {
 const pick = (list) => list[crypto.randomInt(list.length)];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Road points from one place to another, ending exactly at `to`. */
+// Never draw a straight shortcut through blocks when routing fails.
 async function roadPath(from, to) {
-  try {
-    const url = `${OSRM}/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`;
-    const data = await (await fetch(url, { signal: AbortSignal.timeout(5000) })).json();
-    const points = data?.routes?.[0]?.geometry?.coordinates;
-    if (data.code === "Ok" && points?.length > 1) return [...points.map(([lng, lat]) => ({ lat, lng })), to];
-  } catch (error) {
-    console.warn("Demo route unavailable, driving straight:", error.message);
-  }
-  return [from, to];
+  const url = `${OSRM}/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`;
+  const data = await (await fetch(url, { signal: AbortSignal.timeout(5000) })).json();
+  const points = data?.routes?.[0]?.geometry?.coordinates;
+  if (data.code !== "Ok" || !Array.isArray(points) || points.length < 2) return null;
+  const road = points.map(([lng, lat]) => ({ lat, lng }));
+  if (!road.every(p => Number.isFinite(p.lat) && Number.isFinite(p.lng))) return null;
+  return metersBetween(road.at(-1), to) <= ARRIVE_METERS ? road : null;
 }
 
 const metersBetween = (a, b) => haversineMeters(a.lat, a.lng, b.lat, b.lng);
@@ -69,18 +67,45 @@ function advance(path, meters) {
   return [at];
 }
 
-/** A road approach to the pickup, starting a few minutes away. */
 async function approachPath(pickup) {
-  const meters = START_METERS[0] + Math.random() * (START_METERS[1] - START_METERS[0]);
   const angle = Math.random() * 2 * Math.PI;
-  const start = {
-    lat: pickup.lat + (meters * Math.cos(angle)) / 111320,
-    lng: pickup.lng + (meters * Math.sin(angle)) / (111320 * Math.cos((pickup.lat * Math.PI) / 180)),
-  };
-  const path = await roadPath(start, pickup);
-  let length = 0;
-  for (let i = 1; i < path.length; i += 1) length += metersBetween(path[i - 1], path[i]);
-  return advance(path, Math.max(0, length - MAX_DRIVE_METERS));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const meters = START_METERS[0] + Math.random() * (START_METERS[1] - START_METERS[0]);
+    const start = {
+      lat: pickup.lat + (meters * Math.cos(angle + attempt * Math.PI)) / 111320,
+      lng: pickup.lng + (meters * Math.sin(angle + attempt * Math.PI)) / (111320 * Math.cos((pickup.lat * Math.PI) / 180)),
+    };
+    const road = await roadPath(start, pickup).catch(() => null);
+    if (!road) continue;
+    let length = 0;
+    for (let i = 1; i < road.length; i++) length += metersBetween(road[i - 1], road[i]);
+    const path = advance(road, Math.max(0, length - MAX_DRIVE_METERS));
+    // Snapping to a road can put an otherwise distant start next to the pickup.
+    if (length >= 2900 && metersBetween(path[0], pickup) >= 2000) return path;
+  }
+  throw new BookingError("demo_route_unavailable", "Couldn’t find a road route to this pickup. Please try again.", 503);
+}
+
+// Store geometry once per approach. Location ticks carry only its revision
+// and the next vertex, which also disambiguates loops and switchbacks.
+async function publishRoad(driverId, path, pickup) {
+  const id = crypto.randomUUID();
+  const route = { id, pickup: [pickup.lat, pickup.lng], points: path.map(p => [p.lat, p.lng]) };
+  await getRedisClient().set(`driver:${driverId}:demoRoute`, JSON.stringify(route), "PX", MAX_DEMO_MS + 60000);
+  return { id, length: path.length };
+}
+
+function speedAt(path, cruise, previous) {
+  if (path.length < 2) return 0;
+  const gap = metersBetween(path[0], path[1]);
+  let limit = cruise;
+  if (path.length === 2 && gap < 45) limit = Math.min(cruise, Math.max(2, gap / 6));
+  if (path.length > 2 && gap < 18) {
+    const [a, b, c] = path;
+    const turn = bearingDegrees(b.lat, b.lng, c.lat, c.lng) - bearingDegrees(a.lat, a.lng, b.lat, b.lng);
+    if (Math.cos(turn * Math.PI / 180) < 0.7) limit *= 0.55;
+  }
+  return Math.min(previous + cruise * 0.25, limit);
 }
 
 /** Creates the driver, vehicle and login. Returns them with the road to take. */
@@ -101,7 +126,7 @@ export async function createDemoDriver(booking) {
     const user = await User.create({
       name, email: `${driverId}@demo.shipgoods.local`, password: crypto.randomBytes(24).toString("hex"), role: "driver", driverId,
     });
-    return { driver, user, path };
+    return { driver, user, path, pickup: pickupLatLng(booking.src) };
   } catch (error) {
     await deleteDemoDriver(driverId);
     throw error;
@@ -115,7 +140,7 @@ export async function deleteDemoDriver(driverId) {
     Vehicle.deleteMany({ driverId }),
     Driver.deleteOne({ _id: driverId, demo: "bot" }),
     clearActiveTrip(redis, driverId),
-    redis.del(`driver:${driverId}:location`, `driver:${driverId}:persistedAt`),
+    redis.del(`driver:${driverId}:location`, `driver:${driverId}:persistedAt`, `driver:${driverId}:demoRoute`),
   ]);
 }
 
@@ -139,42 +164,60 @@ const onCall = (bookingId) => InboundCall.exists({
 
 /** Drives the created driver to the pickup, following the booking as it
  * changes, until it is cancelled or the demo is over. */
-export async function runDemo(bookingId, { driver, user, path }) {
+export async function runDemo(bookingId, { driver, user, path, pickup: initialPickup }) {
   let socket;
   try {
-    const token = jwt.sign({ id: user.id, role: "driver", driverId: driver.id }, process.env.JWT_SECRET, { expiresIn: "1h" });
+    const token = jwt.sign({ id: user.id, role: "driver", driverId: driver.id, demo: true }, process.env.JWT_SECRET, { expiresIn: "1h" });
     socket = connect(`http://127.0.0.1:${getIO().httpServer.address().port}`, { transports: ["websocket"], auth: { token }, forceNew: true });
     socket.on("connect", () => socket.emit("driverConnected"));
     socket.on("connect_error", (error) => console.warn("Demo driver connection:", error.message));
 
-    let target = path.at(-1);
+    let target = initialPickup;
+    let route = await publishRoad(driver.id, path, target);
     let heading = 0;
-    let arrivedAt = null;
+    let speed = demoDriverSpeed();
+    let retries = 0;
     const deadline = Date.now() + MAX_DEMO_MS;
     while (Date.now() < deadline) {
       // Read the booking itself, so a cancellation or a new pickup counts
       // however it was made: in the app, on a call, or by an admin.
-      const booking = await Booking.findOne({ _id: bookingId, driverId: driver._id }).select("status src").lean();
+      const booking = await Booking.findOne({ _id: bookingId, driverId: driver._id }).select("status src arrivedTime").lean();
       if (!ACTIVE.includes(booking?.status)) break;
 
       const pickup = pickupLatLng(booking.src);
       if (metersBetween(pickup, target) > 1) {
+        const updated = await roadPath(path[0], pickup).catch(() => null);
+        if (!updated || metersBetween(path[0], updated[0]) > ARRIVE_METERS) {
+          // Stay at the last known point while waiting for a valid road.
+          if (++retries >= 3) break;
+          await sleep(2000);
+          continue;
+        }
+        retries = 0;
         target = pickup;
-        path = await roadPath(path[0], pickup);
-      }
-      if (booking.status === "arrived") {
-        arrivedAt ??= Date.now();
-        const waited = (Date.now() - arrivedAt) / 1000;
-        if (waited >= pickupWaitSeconds()) break;
-        if (waited >= demoDriverWaitSeconds() && !(await onCall(bookingId))) break;
+        path = updated;
+        route = await publishRoad(driver.id, path, target);
       }
       // Volatile: after a reconnect only the newest position matters.
       const { lat, lng } = path[0];
-      socket.volatile.emit("driverLocationUpdate", { latitude: lat, longitude: lng, heading });
+      if (path.length > 1) heading = bearingDegrees(lat, lng, path[1].lat, path[1].lng);
+      if (!socket.connected) {
+        await sleep(200);
+        continue;
+      }
+      socket.volatile.emit("driverLocationUpdate", {
+        latitude: lat, longitude: lng, heading,
+        routeId: route.id, nextIndex: route.length - path.length + 1,
+      });
       await sleep(TICK_MS);
+      if (booking.status === "arrived" && path.length === 1) {
+        const waited = (Date.now() - booking.arrivedTime) / 1000;
+        if (waited >= pickupWaitSeconds()) break;
+        if (waited >= demoDriverWaitSeconds() && !(await onCall(bookingId))) break;
+      }
       if (!socket.connected) continue;
-      path = advance(path, (demoDriverSpeed() * TICK_MS) / 1000);
-      if (metersBetween({ lat, lng }, path[0]) > 0.5) heading = bearingDegrees(lat, lng, path[0].lat, path[0].lng);
+      speed = speedAt(path, demoDriverSpeed(), speed);
+      path = advance(path, speed * TICK_MS / 1000);
     }
   } catch (error) {
     console.error(`Demo for booking ${bookingId} stopped:`, error.message);

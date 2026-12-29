@@ -54,7 +54,6 @@ const CAR_BODY =
 
 const CAR_PAINT = {
   graphite: { edge: "#07090d", mid: "#262b36", hi: "#4b5363", roof: "#1a1e27" },
-  violet: { edge: "#2e1065", mid: "#6d28d9", hi: "#a78bfa", roof: "#4c1d95" },
 };
 
 function carSvg(paint, w, h) {
@@ -153,35 +152,18 @@ function bikeSvg(w, h) {
 }
 
 const VEHICLE_ART = {
-  car: () => carSvg("graphite", 24, 42),
+  car: () => carSvg("graphite", 28, 49),
   truck: () => truckSvg(26, 49),
   bus: () => busSvg(22, 53),
   motorcycle: () => bikeSvg(15, 34),
 };
 
-const BOT_BADGE = `
-  <span class="sg-veh__badge" title="ShipGoods demo bot">
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M12 2.5v3" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
-      <circle cx="12" cy="2.5" r="1.6" fill="#fff"/>
-      <rect x="4" y="6.5" width="16" height="12" rx="4" fill="#fff"/>
-      <circle cx="9" cy="12.5" r="1.8" fill="#6d28d9"/>
-      <circle cx="15" cy="12.5" r="1.8" fill="#6d28d9"/>
-      <path d="M2 11v4M22 11v4" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
-    </svg>
-  </span>`;
-
 /** Vehicle markers are square so rotation never clips; --h spins the body. */
-function vehicleIcon({ art, heading = 0, live = false, bot = false }) {
-  const size = live ? 64 : 56;
+function vehicleIcon(art) {
   return divIcon(
-    `<div class="sg-veh${live ? " sg-veh--live" : ""}${bot ? " sg-veh--bot" : ""}" style="--h:${heading}deg">
-      ${bot ? '<span class="sg-veh__halo"></span>' : ""}
-      <div class="sg-veh__body">${art}</div>
-      ${bot ? BOT_BADGE : ""}
-    </div>`,
-    [size, size],
-    [size / 2, size / 2],
+    `<div class="sg-veh sg-veh--live"><div class="sg-veh__body">${art}</div></div>`,
+    [64, 64],
+    [32, 32],
     "sg-marker sg-marker--vehicle"
   );
 }
@@ -200,12 +182,11 @@ export function getVehicleIcon(type, offline = false) {
   return vehicleIcons.get(key);
 }
 
-export function getLiveVehicleIcon(type, bot = false) {
+export function getLiveVehicleIcon(type) {
   const kind = Object.hasOwn(VEHICLE_ART, type) ? type : "car";
-  const key = "live-" + kind + (bot ? "-bot" : "");
+  const key = "live-" + kind;
   if (!vehicleIcons.has(key)) {
-    const art = kind === "car" ? carSvg(bot ? "violet" : "graphite", 28, 49) : VEHICLE_ART[kind]();
-    vehicleIcons.set(key, vehicleIcon({ art, live: true, bot }));
+    vehicleIcons.set(key, vehicleIcon(VEHICLE_ART[kind]()));
   }
   return vehicleIcons.get(key);
 }
@@ -227,12 +208,6 @@ export const ROUTE_LINE_STYLES = [
   line("#ffffff", 9),
   line("#154fea", 5),
 ];
-export const BOT_ROUTE_LINE_STYLES = [
-  line("#2e1065", 13, 0.12),
-  line("#ffffff", 9),
-  line("#7c3aed", 5),
-];
-
 // ── Map extents ────────────────────────────────────────────────────────
 
 export const DEFAULT_CENTER = [28.6654, 77.4391];

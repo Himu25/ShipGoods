@@ -18,13 +18,14 @@ import bookings from "../src/routes/booking.js";
 import voice from "../src/routes/voiceInbound.js";
 import getRedisClient from "../src/redisClient.js";
 import { endInterruptedDemos } from "../src/services/demoDriver.js";
+import { haversineMeters } from "../src/services/geo.js";
 import { getIO, initializeSocket } from "../src/services/socketService.js";
 
 const dbName = "shipgoods_test_" + randomUUID().replaceAll("-", "");
 const PICKUP = [28.63, 77.21];
 const PHONE = "+919800000011";
 const realFetch = globalThis.fetch;
-let base, redis, user, token, rider, events;
+let base, redis, user, token, rider, events, routingOffline;
 
 before(async () => {
   Object.assign(process.env, {
@@ -43,6 +44,7 @@ before(async () => {
         location: { latitude: PICKUP[0] + 0.009, longitude: PICKUP[1] } }] });
     }
     if (target.includes("project-osrm")) {
+      if (routingOffline) return Response.json({ code: "NoRoute" });
       const points = target.split("/driving/")[1].split("?")[0].split(";").map((p) => p.split(",").map(Number));
       return Response.json({ code: "Ok", routes: [{ distance: 10000, duration: 1200, geometry: { coordinates: points } }] });
     }
@@ -84,6 +86,7 @@ after(async () => {
 
 beforeEach(async () => {
   events = [];
+  routingOffline = false;
   Object.assign(process.env, { DEMO_DRIVER_SPEED_MPS: "10", DEMO_DRIVER_WAIT_SECONDS: "0" });
   await Promise.all([Booking.deleteMany(), InboundCall.deleteMany()]);
 });
@@ -126,18 +129,41 @@ test("a demo driver accepts, drives in over the socket, arrives, and is deleted"
   assert.equal(shown.driverId.name, started.driverName);
   assert.equal(shown.vehicleId.type, "truck");
   assert.equal(shown.support.code, "4821");
+  assert.deepEqual([shown.price, shown.distance, shown.duration], [680, 10, 1200]);
 
-  await until(() => events.some((e) => e.name === "statusUpdated" && e.newStatus === "cancelled"), "the demo to end");
+  const firstFix = await until(() => locations()[0], "first GPS fix");
+  const driverId = shown.driverId._id;
+  assert.ok(firstFix.routeId);
+  assert.ok(haversineMeters(firstFix.latitude, firstFix.longitude, ...PICKUP) > 2900);
+  rider.emit("requestDriverLocation", driverId);
+  const { route } = await until(() => locations().find(p => p.route), "route for a new viewer");
+  assert.equal(route.id, firstFix.routeId);
+  assert.deepEqual(route.points, [[firstFix.latitude, firstFix.longitude], PICKUP]);
+  assert.deepEqual(route.pickup, PICKUP);
+  rider.emit("requestDriverLocation", driverId, route.id);
+  await until(() => locations().length >= 3, "a second location reply");
+  assert.equal(locations().filter(p => p.route).length, 1);
+
+  await until(() => events.some((e) => e.name === "statusUpdated" && e.newStatus === "cancelled"), "the demo to end", 14000);
   assert.ok(locations().length >= 3, "positions were streamed");
   const [first, last] = [locations()[0], locations().at(-1)];
   assert.ok(Math.abs(first.latitude - PICKUP[0]) + Math.abs(first.longitude - PICKUP[1]) > 0.005);
   assert.ok(Math.abs(last.latitude - PICKUP[0]) < 1e-6);
+  assert.equal(last.nextIndex, route.points.length);
   const order = events.filter((e) => e.name !== "locationUpdate").map((e) => e.newStatus || e.name);
   assert.deepEqual(order, ["bookingAccepted", "arrived", "cancelled"]);
 
   const over = await Booking.findById(booking.id).lean();
   assert.deepEqual([over.demo, over.cancelledBy, over.cancellationFee, over.driverId], [true, undefined, 0, undefined]);
   await until(nothingLeft, "the demo driver to be deleted");
+});
+
+test("missing roads leave the real driver search intact", async () => {
+  routingOffline = true;
+  const booking = await request();
+  assert.equal((await demo(booking)).status, 503);
+  assert.equal((await Booking.findById(booking.id)).status, "pending");
+  assert.ok(await nothingLeft());
 });
 
 test("support calls work on a demo trip: pickup change, then cancelling", async () => {
@@ -162,7 +188,13 @@ test("support calls work on a demo trip: pickup change, then cancelling", async 
   // Speeding up shows the driver follows the new pickup, not the old one.
   process.env.DEMO_DRIVER_SPEED_MPS = "900";
   process.env.DEMO_DRIVER_WAIT_SECONDS = "60";
-  await until(() => events.some((e) => e.newStatus === "arrived"), "arrival at the new pickup");
+  const first = locations()[0];
+  await until(() => locations().some(p => p.routeId !== first.routeId), "a new route");
+  rider.emit("requestDriverLocation", first.driverId, first.routeId);
+  const { route } = await until(() => locations().find(p => p.route), "rerouted geometry");
+  assert.deepEqual(route.pickup, [PICKUP[0] + 0.009, PICKUP[1]]);
+  assert.deepEqual(route.points.at(-1), route.pickup);
+  await until(() => events.some((e) => e.newStatus === "arrived"), "arrival at the new pickup", 14000);
   assert.ok(Math.abs(locations().at(-1).latitude - (PICKUP[0] + 0.009)) < 0.0004);
 
   assert.equal((await tool("cancel_quote")).ok, true);

@@ -15,7 +15,7 @@ export const cancellationFee = () => envNumber("CANCELLATION_FEE_RUPEES", 50);
 /** Furthest a pickup may move from where it was originally booked. */
 export const pickupChangeMaxMeters = () => envNumber("PICKUP_CHANGE_MAX_METERS", 2000);
 /** Demo driver: metres per second, and how long it stays at the pickup. */
-export const demoDriverSpeed = () => envNumber("DEMO_DRIVER_SPEED_MPS", 15);
+export const demoDriverSpeed = () => envNumber("DEMO_DRIVER_SPEED_MPS", 7);
 export const demoDriverWaitSeconds = () => envNumber("DEMO_DRIVER_WAIT_SECONDS", 120);
 /** Support calls allowed per booking, to keep call costs bounded. */
 export const callsPerBooking = () => envNumber("VOICE_CALLS_PER_BOOKING", 3);

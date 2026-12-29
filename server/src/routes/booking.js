@@ -20,7 +20,7 @@ import {
 import { createDemoDriver, deleteDemoDriver, endDemo, runDemo } from "../services/demoDriver.js";
 import { FareError, isLatLng, readQuote } from "../services/fare.js";
 import { haversineMeters, pickupLatLng } from "../services/geo.js";
-import { CALLABLE_STATUSES, offerWindowSeconds } from "../config/policies.js";
+import { CALLABLE_STATUSES, demoDriverWaitSeconds, offerWindowSeconds } from "../config/policies.js";
 
 const router = express.Router();
 
@@ -408,7 +408,10 @@ router.get("/booking/:id", authenticateToken, async (req, res) => {
         result.support = { phone: process.env.SARVAM_AGENT_PHONE_NUMBER || null, code: await supportCodeFor(booking._id) };
       }
     }
-    if (result.status === "arrived") result.waitEndsAt = new Date(waitEndsAt(booking));
+    if (result.status === "arrived") {
+      const demoEnd = result.demo ? booking.arrivedTime.getTime() + demoDriverWaitSeconds() * 1000 : Infinity;
+      result.waitEndsAt = new Date(Math.min(waitEndsAt(booking), demoEnd));
+    }
     // Lets the app count down correctly on a phone whose clock is wrong.
     result.serverTime = new Date();
     res.status(200).json({ booking: result });
