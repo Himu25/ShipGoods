@@ -8,6 +8,7 @@ services:
     region: singapore # nearest Render region to Atlas Mumbai
     rootDir: server
     plan: free
+    autoDeployTrigger: checksPass # wait for GitHub CI (.github/workflows/ci.yml)
     healthCheckPath: /health
     envVars:
       - key: MONGO_URI
@@ -44,6 +45,7 @@ services:
     region: singapore
     rootDir: client
     plan: free
+    autoDeployTrigger: checksPass # wait for GitHub CI (.github/workflows/ci.yml)
     buildCommand: npm ci && npm run build
     startCommand: npm start
     envVars:
