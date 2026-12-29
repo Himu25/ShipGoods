@@ -1,51 +1,73 @@
-# ShipGoods
+<p align="center">
+  <a href="https://shipgoods-web.onrender.com">
+    <img src="client/public/brand/shipgoods.png" width="84" height="84" alt="ShipGoods home">
+  </a>
+</p>
 
-I’m [Himanshu Singh](https://github.com/Himu25). I built ShipGoods to make booking a vehicle for goods in India as straightforward as booking a cab. You choose what you need, from a bike to a truck, see the fare up front, and follow the driver all the way to your pickup.
+<h1 align="center">ShipGoods</h1>
 
-**[Open ShipGoods](https://shipgoods-web.onrender.com) · [Watch my walkthrough on Google Drive](https://drive.google.com/file/d/1o1PXLE25EkY2OdbgKqukt6VLeV8kNX3g/view?usp=sharing) · [Run locally](#run-locally)**
+<p align="center">
+  Book a vehicle for goods delivery in India, see the fare up front, and track the driver on a live map.
+</p>
 
-[![ShipGoods demo showing a booking in Delhi and a driver approaching the pickup on the map](docs/demo/shipgoods-live-tracking.gif)](https://drive.google.com/file/d/1o1PXLE25EkY2OdbgKqukt6VLeV8kNX3g/view?usp=sharing)
+<p align="center">
+  <strong><a href="https://shipgoods-web.onrender.com">Open the live app ↗</a></strong>
+  &nbsp; · &nbsp; <a href="#try-a-booking">Try a booking</a>
+  &nbsp; · &nbsp; <a href="#run-locally">Run locally</a>
+  &nbsp; · &nbsp; <a href="#tests-and-deployment">Tests &amp; deployment</a>
+</p>
 
-*Click the preview to watch the walkthrough. I recorded this Delhi trip on an earlier version of ShipGoods. The [demo steps below](#try-the-demo) match the current app.*
+<p align="center">Built by <a href="https://github.com/Himu25">Himanshu Singh</a></p>
 
-## What I built
+## From pickup to delivery
 
-- **For customers** — Check the fare, book now or schedule a pickup, track the driver, and call support in Hindi or English to check the driver’s location or move the pickup point.
-- **For drivers** — Go online, receive nearby requests, accept a trip, and update its status from arrival to delivery.
-- **For fleet admins** — Assign vehicles to drivers, review completed trips, and follow up on support calls.
+I built ShipGoods around three questions a customer has before a pickup. **What will it cost? Where’s my driver? What if I need to change the pickup point?** The booking screen shows the quote, the map follows the driver, and phone support can move the pickup by up to 2 km.
 
-One detail I spent time on was how the vehicle takes a turn. In the first version of the demo, the truck sometimes cut across a block because the browser drew a straight line between GPS updates. I changed the [demo driver](server/src/services/demoDriver.js) and the [map](client/src/components/map/LiveLayers.jsx) to share the same road coordinates. Now the truck follows each bend, and the blue line gets shorter as it approaches you.
+| Who | What they can do |
+| --- | --- |
+| Customer | Choose a bike, car, truck, or bus. Book now or schedule a pickup, track the trip, and call support in Hindi or English. |
+| Driver | Go online, see requests within 15 km, accept a job, and mark arrival, collection, and delivery. |
+| Fleet admin | Assign drivers and vehicles, review trip performance, and follow up on support calls. |
 
-## Try the demo
+## Try a booking
 
-For a practice run, I recommend using a fresh [local setup](#run-locally) with no drivers online.
+[Open ShipGoods](https://shipgoods-web.onrender.com) and create an account with your name, phone number, and password. Email is optional.
 
-> **On the live site, Confirm ride sends a real request.** You can switch to the demo only while the app is looking for a driver. If a driver accepts first, the booking stays live.
+1. Choose **Book delivery**. Search for **Connaught Place, New Delhi** and **Karol Bagh, New Delhi** as the pickup and drop-off. Select each address from the suggestions.
+2. Choose **Truck**, keep **As soon as possible**, and select **Book ride**.
+3. Review the route, distance, and fare. **Stop here if you only want to explore the live app.**
 
-1. Sign up with your name, phone number, and password. Email is optional. Log in with your phone number.
-2. Open **Book delivery**. Try **Connaught Place, New Delhi** for pickup and **Karol Bagh, New Delhi** for drop-off. Choose a suggestion for each address.
-3. Select **Truck** and leave pickup set to **As soon as possible**. Select **Book ride**, review the route and fare, then select **Confirm ride**.
-4. Under **Finding your driver**, choose **Try a demo driver** → **Start demo**. This stops the search for a real driver.
-5. Follow the truck on the map. Open **Trip details** for the fare, distance, duration, and stops. The small **Demo** badge confirms you’re watching a simulation.
-6. Choose **End demo** at any time, or wait for the truck to arrive and finish its pickup wait. The demo shows the quoted fare without collecting goods or charging you.
+> [!IMPORTANT]
+> **Confirm ride** sends a real request on the live site. If a driver accepts, the booking stays live. For a practice trip, use a [local setup](#run-locally) with no drivers online.
+
+### Follow a simulated driver
+
+On your local instance, select **Confirm ride**. While the screen says **Finding your driver**, choose **Try a demo driver** → **Start demo**. This stops the search for a real driver.
+
+Watch the vehicle follow the blue route to pickup. Open **Trip details** to check the fare and travel time. You can select **End demo** at any point, or let the simulation finish after the driver waits at pickup. No goods are collected and no payment is taken.
+
+## How it works
+
+- **[Fare quotes](server/src/services/fare.js)** — The API calculates the fare from the route, vehicle type, and applicable surcharges. It signs the quote for 15 minutes and checks that the pickup, drop-off, and vehicle still match when the customer books.
+- **[Live tracking](client/src/components/map/LiveLayers.jsx)** — I noticed the simulated truck cutting across corners between location updates. The [demo driver](server/src/services/demoDriver.js) now shares its road coordinates with the map. The marker follows each bend, and the blue line shows only the road ahead.
+- **[Voice support](server/voice-agent/README.md)** — A customer can ask where the driver is, change the pickup, or cancel by phone. The server checks the support code and asks for confirmation before making a change.
 
 ## Tech stack
 
-| Part of ShipGoods | What I used |
+| Layer | Technologies |
 | --- | --- |
-| Web app | Next.js, React, Redux Toolkit, Tailwind CSS, Ant Design |
-| API and sign-in | Node.js, Express, JWT, bcrypt |
-| Bookings and fleet data | MongoDB, Mongoose |
-| Live locations and booking updates | Socket.IO, WebSockets, Redis |
-| Address search, maps, and routes | Photon, Leaflet, MapLibre GL JS, OpenFreeMap, OSRM, Google Maps Platform |
-| Voice support and payments | Sarvam AI, Stripe |
-| Deployment | Docker, Render |
+| Web | Next.js, React, Redux Toolkit, Tailwind CSS, Ant Design |
+| API and authentication | Node.js, Express, JWT, bcrypt |
+| Data and live updates | MongoDB, Mongoose, Redis, Socket.IO |
+| Maps and routing | Leaflet, MapLibre GL JS, OpenFreeMap, Photon, OSRM, Google Maps Platform |
+| Voice and payments | Sarvam AI, Stripe |
+| CI and hosting | Docker, GitHub Actions, Render |
 
 ## Run locally
 
-I use two terminals, one for the Express API and one for Next.js. You’ll need Git, Node.js with npm, MongoDB, and Redis. The API requires Node.js 20 or newer. The commands below use a macOS or Linux shell. You can skip Docker if you already have both databases running.
+Use Git, Node.js with npm, MongoDB, and Redis. Node.js 22.12 or newer is recommended for the full test suite. The commands below use a macOS or Linux shell.
 
-### 1. Get the code and install dependencies
+### 1. Install dependencies
 
 ```bash
 git clone https://github.com/Himu25/ShipGoods.git
@@ -56,60 +78,62 @@ cp -n server/.env.example server/.env
 cp -n client/.env.example client/.env.local
 ```
 
-### 2. Start MongoDB and Redis
+### 2. Start the databases
 
-If MongoDB and Redis already listen on local ports `27017` and `6379`, skip this step. Otherwise, start Docker and run these commands from the repository root. I use the project’s Compose file for Redis and a separate container for MongoDB.
+The defaults use MongoDB on port `27017` and Redis on `6379`. If both services are already running, skip to configuration.
+
+<details>
+<summary>Start MongoDB and Redis with Docker</summary>
+
+Run these commands from the repository root. The included Compose file provides Redis. MongoDB uses a separate container and a persistent volume.
 
 ```bash
 docker run -d --name shipgoods-mongo -p 127.0.0.1:27017:27017 -v shipgoods-data:/data/db mongo:8
 docker compose -f server/docker-compose.yaml up -d redis
 ```
 
-On later runs, use `docker start shipgoods-mongo` and repeat the Redis command.
+On subsequent runs, use `docker start shipgoods-mongo` and repeat the Redis command.
+
+</details>
 
 ### 3. Configure the app
 
-Generate a local secret and paste the output into `JWT_SECRET` in `server/.env`, replacing the example value.
+Generate a secret and paste the output into `JWT_SECRET` in `server/.env`.
 
 ```bash
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-These are the local defaults in the example files. Update them if you use different ports or hosted databases.
-
-| File | Settings |
-| --- | --- |
-| [server/.env](server/.env.example) | `MONGO_URI=mongodb://127.0.0.1:27017/shipgoods`, `REDIS_URL=redis://127.0.0.1:6379`, `PORT=3000`, `CORS_ORIGIN=http://localhost:3001` |
-| [client/.env.local](client/.env.example) | `NEXT_PUBLIC_API_BASE_URL=http://localhost:3000`, `NEXT_PUBLIC_SOCKET_URL=http://localhost:3000` |
-
-The booking page loads Stripe when it opens. Set `NEXT_PUBLIC_STRIPE_PUBLIC_KEY` in the client to a Stripe test publishable key. To test payments, put the matching `STRIPE_SECRET_KEY` in the server file. Keep secret keys out of the client and Git.
-
-For phone support, follow my [Sarvam setup guide](server/voice-agent/README.md). The call button stays hidden until you configure the support number. Address search, map tiles, and road routing need internet access.
-
-### 4. Start both apps
-
-Run each command in a separate terminal from the `ShipGoods` directory.
-
-**Terminal 1 — API**
-
-```bash
-npm run dev --prefix server
-```
-
-Check [localhost:3000/health](http://localhost:3000/health). When both databases are connected, `ok`, `mongo`, and `redis` should all be `true`.
-
-**Terminal 2 — web app**
-
-```bash
-npm run dev --prefix client -- --port 3001
-```
-
-Open [localhost:3001/login](http://localhost:3001/login), create a customer account, and [try the demo](#try-the-demo). You don’t need to create a driver first.
+The booking page loads Stripe. Set `NEXT_PUBLIC_STRIPE_PUBLIC_KEY` in `client/.env.local` to a Stripe test publishable key. Keep all secret keys on the server.
 
 <details>
-<summary>Try the driver and admin views locally</summary>
+<summary>Connection settings and optional integrations</summary>
 
-Create two more accounts through the sign-up form. Check that `server/.env` points to your **local** database. From the repository root, replace the placeholders below with the two new phone numbers. Each command changes the role of that account.
+| File | Configuration |
+| --- | --- |
+| [Server example](server/.env.example) | `MONGO_URI` and `REDIS_URL` point to the local databases. `PORT` defaults to `3000`. Set `CORS_ORIGIN` to the web app’s origin. |
+| [Client example](client/.env.example) | `NEXT_PUBLIC_API_BASE_URL` and `NEXT_PUBLIC_SOCKET_URL` both point to `http://localhost:3000`. |
+| Payments | Add the matching Stripe test secret as `STRIPE_SECRET_KEY` in `server/.env` to test payments. |
+| Phone support | Follow the [Sarvam setup guide](server/voice-agent/README.md). The call button stays hidden until a support number is configured. |
+| Maps and weather | Address search, tiles, and routes need internet access. Configure `GOOGLE_MAPS_API_KEY` for live traffic and phone pickup changes, and `WEATHER_API_KEY` for rain pricing. |
+
+</details>
+
+### 4. Start the API and web app
+
+Run each command in a separate terminal from the repository root.
+
+| Service | Command | Check |
+| --- | --- | --- |
+| API | `npm run dev --prefix server` | [Health check](http://localhost:3000/health) |
+| Web | `npm run dev --prefix client -- --port 3001` | [Sign in](http://localhost:3001/login) |
+
+The health check should report `true` for `ok`, `mongo`, and `redis`. Create a customer account to [try the booking flow](#try-a-booking).
+
+<details>
+<summary>Test the driver and admin views locally</summary>
+
+Create two additional customer accounts. Verify that `server/.env` points to your local database. Replace the placeholders below with the two new phone numbers to change their roles.
 
 ```bash
 cd server
@@ -118,17 +142,18 @@ node scripts/setRole.js driver "<driver-phone>" truck
 cd ..
 ```
 
-Sign out and back in after changing roles. To try both sides of a booking, open the driver account in a private window, choose **Jobs** → **Go online**, and allow location access. In the customer window, request a truck near the driver and accept the request from the driver window.
+Sign out and back in. Open the driver account in a private window, select **Jobs** → **Go online**, and allow location access. Request a truck near the driver from the customer window, then accept the job in the driver window.
 
 </details>
 
-### 5. Run the tests
+## Tests and deployment
 
-Keep local MongoDB and Redis running. Run both commands from the repository root. For the map tests, use Node.js 22.12 or newer.
+Keep MongoDB and Redis running for the API tests. Stop the Next.js development server before building so both processes don’t write to the same `.next` directory.
 
 ```bash
 npm test --prefix server
-node --test client/test/roadGlide.test.mjs
+node --test client/test/*.mjs
+npm run build --prefix client
 ```
 
-If Next.js reports a missing file under `.next/server`, stop the web app and restart it. Run only one Next.js server or build at a time in the same `client` directory.
+[GitHub Actions](.github/workflows/ci.yml) runs the API tests, map tests, and web build on pull requests and pushes to `main`. The [Render configuration](render.yaml) waits for those checks to pass before deploying.
