@@ -5,6 +5,7 @@ import fs from "node:fs";
 import {
   cancellationFee, pickupChangeMaxMeters, pickupWaitSeconds,
 } from "../../config/policies.js";
+import { FARES, SURCHARGES } from "../../config/price.js";
 
 const raw = fs.readFileSync(new URL("../../../knowledge/support-faq.md", import.meta.url), "utf8");
 const MAX_SECTIONS = 2;
@@ -15,6 +16,11 @@ function sections() {
     cancelFee: cancellationFee(),
     waitMinutes: Math.round(pickupWaitSeconds() / 6) / 10,
     pickupChangeKm: pickupChangeMaxMeters() / 1000,
+    fares: Object.entries(FARES)
+      .map(([type, f]) => `${type} ${f.base} rupees for the first ${f.includedKm} km, then ${f.perKm} rupees per km`).join("; "),
+    nightPercent: SURCHARGES.night * 100,
+    rainPercent: SURCHARGES.rain * 100,
+    longPercent: SURCHARGES.longDistance * 100,
   };
   return raw
     .replace(/\{\{(\w+)\}\}/g, (match, key) => values[key] ?? match)

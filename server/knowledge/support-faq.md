@@ -15,7 +15,7 @@ Payment is taken in the app only after delivery, so before the goods are collect
 Payment is by card in the ShipGoods app after delivery. Payment is never taken on a call, and no one from ShipGoods asks for an OTP, card number or PIN.
 
 ## Fare, price, charges, kiraya
-The fare is 500 rupees plus a per-kilometre rate for the vehicle: motorcycle 7, car 12, truck 18 and bus 25 rupees. Night trips from 8 PM to 6 AM add 15 percent, rain adds 10 percent, and trips over 100 kilometres add 20 percent. The fare is shown before booking.
+The fare depends on the vehicle and the road distance: {{fares}}. Night trips from 11 PM to 5 AM add {{nightPercent}} percent, rain adds {{rainPercent}} percent, and trips over 100 kilometres add {{longPercent}} percent. The fare is shown before booking.
 
 ## Weight, capacity, vehicle size, vajan
 As a guide, a motorcycle carries about 20 kilos, a car about 200 kilos, and a mini truck about 750 kilos. For anything heavier, book a larger vehicle in the app.

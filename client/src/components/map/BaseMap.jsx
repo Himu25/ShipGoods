@@ -37,14 +37,14 @@ function hasWebGL() {
   }
 }
 
-function VectorBasemap({ onFail }) {
+function VectorBasemap({ places, onFail }) {
   const map = useMap();
 
   useEffect(() => {
     let layer = null;
     let cancelled = false;
 
-    loadMapStyle()
+    loadMapStyle(places)
       .then((style) => {
         if (cancelled) return;
         // updateInterval 16 keeps the GL canvas in step with Leaflet while
@@ -65,16 +65,16 @@ function VectorBasemap({ onFail }) {
         map.removeLayer(layer);
       }
     };
-  }, [map, onFail]);
+  }, [map, places, onFail]);
 
   return null;
 }
 
-function Basemap() {
+function Basemap({ places }) {
   const [vector, setVector] = useState(hasWebGL);
   const fallBack = useRef(() => setVector(false)).current;
 
-  if (vector) return <VectorBasemap onFail={fallBack} />;
+  if (vector) return <VectorBasemap places={places} onFail={fallBack} />;
   return (
     <TileLayer
       url={RASTER_FALLBACK.url}
@@ -188,7 +188,8 @@ function ViewFitter({ points, fitKey, padding, maxZoom, singleZoom, animateFit }
 /**
  * The one map shell every ShipGoods map uses: premium vector basemap,
  * smooth zoom, responsive sizing, floating controls and a view that
- * fits `fitPoints` whenever `fitKey` changes.
+ * fits `fitPoints` whenever `fitKey` changes. `places` labels shops,
+ * hospitals and other landmarks, for choosing a location.
  */
 export default function BaseMap({
   center,
@@ -201,6 +202,7 @@ export default function BaseMap({
   fitPadding = 72,
   fitMaxZoom = 16,
   singleZoom = 15,
+  places = false,
   ...options
 }) {
   return (
@@ -212,7 +214,7 @@ export default function BaseMap({
       className={`sg-map h-full w-full ${className}`}
       style={{ height: "100%", width: "100%" }}
     >
-      <Basemap />
+      <Basemap places={places} />
       <SizeSync />
       <ZoomControl position="bottomright" />
       <ViewFitter

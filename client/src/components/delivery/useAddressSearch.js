@@ -1,9 +1,10 @@
 import axios from "axios";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isInIndia } from "@/utils/mapIcons";
+import { api } from "./useDelivery";
 
 const endpoint = process.env.NEXT_PUBLIC_PHOTON_URL || "https://photon.komoot.io/api/";
-const DEBOUNCE_MS = 300;
+const DEBOUNCE_MS = 400;
 
 function suggestions(features) {
   const places = new Map();
@@ -24,7 +25,32 @@ function suggestions(features) {
   return [...places.values()].slice(0, 5);
 }
 
-export default function useAddressSearch(query) {
+/** Google knows far more shops and buildings than OpenStreetMap. */
+async function searchGoogle(query, near, signal) {
+  const { data } = await axios.get(api + "places/search", {
+    params: { q: query, ...(near && { lat: near[0], lng: near[1] }) }, timeout: 6000, signal,
+  });
+  return data.places
+    .filter(p => isInIndia(p.lat, p.lng))
+    .map(p => {
+      const title = p.name || p.address;
+      const detail = (p.address || "").replace(title + ", ", "") || "India";
+      return { title, detail, text: [...new Set([title, detail])].join(", "), point: [p.lat, p.lng] };
+    });
+}
+
+async function searchOpenStreetMap(query, near, signal) {
+  const { data } = await axios.get(endpoint, {
+    params: { q: query, countrycode: "IN", lang: "en", limit: 6, ...(near && { lat: near[0], lon: near[1] }) },
+    timeout: 8000, signal,
+  });
+  return suggestions(data.features);
+}
+
+/** `near` ([lat, lng]) puts matches around the customer first. */
+export default function useAddressSearch(query, near) {
+  const nearRef = useRef(near);
+  nearRef.current = near;
   const [result, setResult] = useState(null);
 
   useEffect(() => {
@@ -34,11 +60,10 @@ export default function useAddressSearch(query) {
     const { signal } = controller;
     const timer = setTimeout(async () => {
       try {
-        const { data } = await axios.get(endpoint, {
-          params: { q: query, countrycode: "IN", lang: "en", limit: 6 },
-          timeout: 8000, signal,
-        });
-        if (!signal.aborted) setResult({ query, places: suggestions(data.features) });
+        const google = await searchGoogle(query, nearRef.current, signal).catch(() => []);
+        if (signal.aborted) return;
+        const places = google.length ? google : await searchOpenStreetMap(query, nearRef.current, signal);
+        if (!signal.aborted) setResult({ query, places });
       } catch {
         if (!signal.aborted) setResult({ query, error: true });
       }

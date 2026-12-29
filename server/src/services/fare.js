@@ -2,12 +2,11 @@
 // back when booking, so the price can never be chosen by the browser.
 import axios from "axios";
 import jwt from "jsonwebtoken";
-import { pricePerKm, surgcharge } from "../config/price.js";
+import { distanceFare, FARES, SURCHARGES } from "../config/price.js";
 import { haversineMeters } from "./geo.js";
 import { fetchGoogleTrafficRoute } from "./googleMaps.js";
 import { fetchRoadRoute } from "./tripService.js";
 
-export const BASE_FARE = 500; // rupees
 const WEATHER_TIMEOUT_MS = 3000;
 const QUOTE_TTL = "15m";
 
@@ -38,7 +37,7 @@ export function indiaHour(at = new Date()) {
 
 export const isNight = (at) => {
   const hour = indiaHour(at);
-  return hour >= 20 || hour < 6;
+  return hour >= 23 || hour < 5;
 };
 
 /** OpenWeather current conditions; false (no surcharge) on any failure. */
@@ -57,18 +56,19 @@ async function isRaining([lat, lon]) {
   }
 }
 
-/** Pure price rule: base + per km, then each surcharge on the running total. */
+/** Pure price rule: the distance fare, then each surcharge on the running
+ * total, in whole rupees. */
 export function priceFor({ distanceKm, vehicleType, night, rain }) {
-  let price = BASE_FARE + pricePerKm[vehicleType] * distanceKm;
+  let price = distanceFare(vehicleType, distanceKm);
   const surcharges = [];
   const add = (name, rate) => {
     price += price * rate;
     surcharges.push({ name, percent: Math.round(rate * 100) });
   };
-  if (distanceKm > 100) add("long distance", surgcharge["dist>100"]);
-  if (night) add("night", surgcharge.night);
-  if (rain) add("rain", surgcharge.rain);
-  return { price: Number(price.toFixed(2)), surcharges };
+  if (distanceKm > 100) add("long distance", SURCHARGES.longDistance);
+  if (night) add("night", SURCHARGES.night);
+  if (rain) add("rain", SURCHARGES.rain);
+  return { price: Math.round(price), surcharges };
 }
 
 /** Road distance measured by us. OSRM first: it is free and is the route the
@@ -83,7 +83,7 @@ export async function calculateFare({ src, destn, vehicleType, at = new Date() }
   if (!isLatLng(src) || !isLatLng(destn)) {
     throw new FareError("invalid_location", "Pickup and drop-off need valid coordinates.");
   }
-  if (!Object.hasOwn(pricePerKm, vehicleType)) throw new FareError("invalid_vehicle", "Choose a valid vehicle.");
+  if (!Object.hasOwn(FARES, vehicleType)) throw new FareError("invalid_vehicle", "Choose a valid vehicle.");
   if (haversineMeters(...src, ...destn) < 10) {
     throw new FareError("same_location", "Choose different pickup and drop-off locations.");
   }

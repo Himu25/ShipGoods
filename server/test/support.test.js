@@ -15,6 +15,7 @@ import User from "../src/models/User.js";
 import Vehicle from "../src/models/Vehicle.js";
 import bookings from "../src/routes/booking.js";
 import payments from "../src/routes/payment.js";
+import placesRoute from "../src/routes/places.js";
 import price from "../src/routes/price.js";
 import support from "../src/routes/support.js";
 import voice, { WEBHOOK_PATH } from "../src/routes/voiceInbound.js";
@@ -64,7 +65,7 @@ before(async () => {
 
   const app = express();
   app.use(express.json({ verify: (req, res, body) => { if (req.originalUrl === WEBHOOK_PATH) req.rawBody = body; } }));
-  app.use("/api", price, bookings, payments, support, voice);
+  app.use("/api", placesRoute, price, bookings, payments, support, voice);
   server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   base = "http://127.0.0.1:" + server.address().port + "/api";
@@ -376,9 +377,13 @@ test("call checks tell true statements from invented ones", () => {
 
 test("fares: India time, server price, login needed", async () => {
   assert.equal(indiaHour(new Date("2026-01-01T15:00:00Z")), 20);
-  assert.equal(isNight(new Date("2026-01-01T15:00:00Z")), true);
+  assert.equal(isNight(new Date("2026-01-01T15:00:00Z")), false, "8:30 PM is not a night trip");
+  assert.equal(isNight(new Date("2026-01-01T18:00:00Z")), true);
   assert.equal(isNight(new Date("2026-01-01T05:00:00Z")), false);
-  assert.equal(priceFor({ distanceKm: 10, vehicleType: "truck", night: false, rain: false }).price, 680);
+  const fare = (vehicleType, distanceKm, extra) => priceFor({ distanceKm, vehicleType, ...extra }).price;
+  assert.deepEqual(["motorcycle", "car", "truck", "bus"].map((type) => fare(type, 10)), [138, 196, 412, 625]);
+  assert.equal(fare("motorcycle", 0.4), 48, "a short trip pays the minimum");
+  assert.equal(fare("car", 10, { night: true }), 245);
   const trip = { src: { lat: PICKUP[0], lng: PICKUP[1] }, dest: { lat: DROP[0], lng: DROP[1] }, vehicleType: "truck" };
   assert.equal((await send("/get-price", { body: trip })).status, 401);
   const { data } = await send("/get-price", { token: userToken, body: trip });
@@ -390,6 +395,16 @@ test("fares: India time, server price, login needed", async () => {
   assert.equal(created.booking.price, data.price);
   const wait = Date.parse(created.booking.offerExpiresAt) - Date.now();
   assert.ok(wait > 290000 && wait <= 300000, "drivers get 5 minutes");
+});
+
+test("place search needs a login and says when it is unavailable", async () => {
+  const search = (query, token = userToken) => send("/places/search?" + new URLSearchParams(query), { token, method: "GET" });
+  assert.equal((await search({ q: "hospital" }, "bad")).status, 403);
+  assert.deepEqual((await search({ q: "ho" })).places, [], "too short to be worth a paid search");
+  places = [place("Sai Hospital", 1)];
+  const found = await search({ q: "hospital", lat: PICKUP[0], lng: PICKUP[1] });
+  assert.equal(found.places[0].name, "Sai Hospital");
+  assert.ok(Number.isFinite(found.places[0].lat));
 });
 
 test("the driver's road comes from nearby places, without emojis or map codes", async () => {

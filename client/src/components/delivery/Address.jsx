@@ -31,7 +31,7 @@ function Match({ title, query }) {
   return <>{title.slice(0, index)}<mark>{title.slice(index, end)}</mark>{title.slice(end)}</>;
 }
 
-export function Address({ label, address, onChange, onPin, inputRef }) {
+export function Address({ label, address, near, onChange, onPin, inputRef }) {
   const [open, setOpen] = useState(false);
   const [composing, setComposing] = useState(false);
   const [active, setActive] = useState(-1);
@@ -40,7 +40,7 @@ export function Address({ label, address, onChange, onPin, inputRef }) {
   const id = label.toLowerCase();
   const listId = id + "-suggestions";
   const query = open && !composing && !address.point ? address.text.trim() : "";
-  const { places, busy, error } = useAddressSearch(query);
+  const { places, busy, error } = useAddressSearch(query, near);
   const selected = places[active];
 
   // The on-screen keyboard can resize the visual viewport without changing
@@ -210,7 +210,7 @@ export function PinPicker({ label, center, onClose, onSelect }) {
     <dialog ref={dialog} aria-label={"Choose " + label} className={s.picker} onCancel={onClose}>
       <MapHeader title={"Set " + label} onClose={onClose} />
       <div className={s.canvas} style={{ pointerEvents: busy ? "none" : undefined }}>
-        <BaseMap center={center || DEFAULT_CENTER} zoom={center ? 15 : 6} maxBounds={INDIA_BOUNDS}>
+        <BaseMap places center={center || DEFAULT_CENTER} zoom={center ? 16.5 : 6} maxBounds={INDIA_BOUNDS}>
           <PickerEvents onMove={setPoint} />
         </BaseMap>
         <span className={s.pin} aria-hidden="true">

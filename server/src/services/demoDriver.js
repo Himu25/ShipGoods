@@ -22,6 +22,8 @@ const OSRM = "https://router.project-osrm.org/route/v1/driving";
 const TICK_MS = 1000;
 const START_METERS = [3000, 3600];
 const MAX_DRIVE_METERS = 4000;
+// Pins often sit on a building set back from the road, or inside a campus.
+const MAX_OFF_ROAD_METERS = 300;
 const MAX_DEMO_MS = 40 * 60 * 1000;
 const ACTIVE = ["accepted", "arrived"];
 
@@ -39,7 +41,8 @@ const MODELS = {
 const pick = (list) => list[crypto.randomInt(list.length)];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Never draw a straight shortcut through blocks when routing fails.
+// Never draw a straight shortcut through blocks when routing fails. Only the
+// last stretch, from the nearest road to the pin itself, is straight.
 async function roadPath(from, to) {
   const url = `${OSRM}/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`;
   const data = await (await fetch(url, { signal: AbortSignal.timeout(5000) })).json();
@@ -47,7 +50,11 @@ async function roadPath(from, to) {
   if (data.code !== "Ok" || !Array.isArray(points) || points.length < 2) return null;
   const road = points.map(([lng, lat]) => ({ lat, lng }));
   if (!road.every(p => Number.isFinite(p.lat) && Number.isFinite(p.lng))) return null;
-  return metersBetween(road.at(-1), to) <= ARRIVE_METERS ? road : null;
+  const offRoad = metersBetween(road.at(-1), to);
+  if (offRoad > MAX_OFF_ROAD_METERS) {
+    throw new BookingError("pickup_off_road", "This pickup is too far from a road for a demo. Move the pin closer to a road.", 422);
+  }
+  return offRoad > ARRIVE_METERS ? [...road, { lat: to.lat, lng: to.lng }] : road;
 }
 
 const metersBetween = (a, b) => haversineMeters(a.lat, a.lng, b.lat, b.lng);
@@ -69,13 +76,18 @@ function advance(path, meters) {
 
 async function approachPath(pickup) {
   const angle = Math.random() * 2 * Math.PI;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const turn = angle + [0, 2, 1, 3][attempt] * (Math.PI / 2);
     const meters = START_METERS[0] + Math.random() * (START_METERS[1] - START_METERS[0]);
     const start = {
-      lat: pickup.lat + (meters * Math.cos(angle + attempt * Math.PI)) / 111320,
-      lng: pickup.lng + (meters * Math.sin(angle + attempt * Math.PI)) / (111320 * Math.cos((pickup.lat * Math.PI) / 180)),
+      lat: pickup.lat + (meters * Math.cos(turn)) / 111320,
+      lng: pickup.lng + (meters * Math.sin(turn)) / (111320 * Math.cos((pickup.lat * Math.PI) / 180)),
     };
-    const road = await roadPath(start, pickup).catch(() => null);
+    const road = await roadPath(start, pickup).catch((error) => {
+      if (error instanceof BookingError) throw error; // the pin itself is the problem
+      console.warn("Demo route lookup failed:", error.message);
+      return null;
+    });
     if (!road) continue;
     let length = 0;
     for (let i = 1; i < road.length; i++) length += metersBetween(road[i - 1], road[i]);
@@ -187,7 +199,8 @@ export async function runDemo(bookingId, { driver, user, path, pickup: initialPi
       const pickup = pickupLatLng(booking.src);
       if (metersBetween(pickup, target) > 1) {
         const updated = await roadPath(path[0], pickup).catch(() => null);
-        if (!updated || metersBetween(path[0], updated[0]) > ARRIVE_METERS) {
+        const gap = updated && metersBetween(path[0], updated[0]);
+        if (!updated || gap > MAX_OFF_ROAD_METERS) {
           // Stay at the last known point while waiting for a valid road.
           if (++retries >= 3) break;
           await sleep(2000);
@@ -195,7 +208,8 @@ export async function runDemo(bookingId, { driver, user, path, pickup: initialPi
         }
         retries = 0;
         target = pickup;
-        path = updated;
+        // The driver may be on the last stretch off the road; drive back to it.
+        path = gap > ARRIVE_METERS ? [path[0], ...updated] : updated;
         route = await publishRoad(driver.id, path, target);
       }
       // Volatile: after a reconnect only the newest position matters.

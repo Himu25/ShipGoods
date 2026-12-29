@@ -7,12 +7,12 @@ import Booking from "../../models/Booking.js";
 import CallbackRequest from "../../models/CallbackRequest.js";
 import InboundCall from "../../models/InboundCall.js";
 import User from "../../models/User.js";
-import { pricePerKm } from "../../config/price.js";
+import { FARES } from "../../config/price.js";
 import { CALLABLE_STATUSES, capacityKg, pickupChangeMaxMeters } from "../../config/policies.js";
 import {
   applyPickupChange, BookingError, cancelBooking, cancellationQuote, offerState, quotePickupChange,
 } from "../bookings.js";
-import { BASE_FARE, FareError, indiaHour } from "../fare.js";
+import { FareError, indiaHour } from "../fare.js";
 import { haversineMeters, pickupLatLng } from "../geo.js";
 import { searchPlaces } from "../googleMaps.js";
 import { getDestinationETA, getDriverDetails, getDriverWhereabouts, getVehicleDetails } from "../tripService.js";
@@ -143,7 +143,7 @@ async function bookingDetails({ booking }) {
       ? `It can carry ${booking.vehicleId?.capacityKg ? "up to" : "roughly up to"} ${capacity} kg.`
       : "The weight limit for this vehicle isn't recorded; suggest asking the driver.",
     `Fare: ${rupees(booking.price)}${booking.distance ? ` for ${booking.distance} km` : ""}.`,
-    pricePerKm[type] && `It is ${rupees(BASE_FARE)} base plus ${rupees(pricePerKm[type])} per km, with any night, rain or long-distance charge included.`,
+    FARES[type] && `It is ${rupees(FARES[type].base)} for the first ${FARES[type].includedKm} km, then ${rupees(FARES[type].perKm)} per km, with any night, rain or long-distance charge included.`,
     status === "cancelled" && `Cancellation fee: ${rupees(booking.cancellationFee || 0)}.`,
     booking.paidAt ? `Paid: ${rupees(booking.paidAmount)}.` : status === "completed" && "Payment is still due in the app.",
   ]));

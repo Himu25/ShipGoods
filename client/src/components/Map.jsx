@@ -29,6 +29,7 @@ export default function Delivery() {
   const [pin, setPin] = useState("");
   const [locating, setLocating] = useState(false);
   const [gpsError, setGpsError] = useState("");
+  const [here, setHere] = useState(null); // where the customer is, even if they pick another address
   const [type, setType] = useState("truck");
   const [scheduled, setScheduled] = useState(false);
   const [time, setTime] = useState("");
@@ -71,8 +72,9 @@ export default function Delivery() {
     const unavailable = "Location unavailable. Enter your pickup or use the map pin.";
     if (!navigator.geolocation) return fail(unavailable);
     navigator.geolocation.getCurrentPosition(async ({ coords }) => {
-      if (request !== gpsRequest.current) return;
       const point = [coords.latitude, coords.longitude];
+      if (isInIndia(...point)) setHere(point);
+      if (request !== gpsRequest.current) return;
       const place = isInIndia(...point) && await describePoint(point);
       if (request !== gpsRequest.current) return;
       if (place) changePickup(place);
@@ -231,9 +233,9 @@ export default function Delivery() {
               <>
                 <section aria-label="Route">
                   <div className={s.stops}>
-                    <Address label="Pickup" address={pickup} onChange={changePickup} inputRef={startField}
+                    <Address label="Pickup" address={pickup} near={here || dropoff.point} onChange={changePickup} inputRef={startField}
                       onPin={() => { changePickup(pickup); setPin("pickup"); }} />
-                    <Address label="Drop-off" address={dropoff} onChange={place => { setError(""); setDropoff(place); }} inputRef={endField}
+                    <Address label="Drop-off" address={dropoff} near={pickup.point || here} onChange={place => { setError(""); setDropoff(place); }} inputRef={endField}
                       onPin={() => setPin("drop-off")} />
                   </div>
                   <div className={s.shortcuts}>
@@ -285,7 +287,7 @@ export default function Delivery() {
         </button>
       </footer>
       {pin && <PinPicker label={pin} onClose={() => setPin("")}
-        center={pin === "pickup" ? pickup.point || dropoff.point : dropoff.point || pickup.point}
+        center={(pin === "pickup" ? pickup.point || dropoff.point : dropoff.point || pickup.point) || here}
         onSelect={place => {
           if (pin === "pickup") changePickup(place);
           else setDropoff(place);

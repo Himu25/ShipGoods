@@ -38,6 +38,10 @@ const COLORS = {
 // Bus stops and minor shops crowd the map at city zoom levels.
 const HIDDEN = new Set(["poi_r20", "poi_r7", "poi_transit", "road_one_way_arrow", "road_one_way_arrow_opposite"]);
 
+// Shown when choosing a location. The vector map runs one zoom level behind
+// Leaflet, so 14 here is 15 on screen, the closest the tiles have places.
+const PLACE_ZOOM = { poi_r1: 14, poi_r7: 14, poi_r20: 15, poi_transit: 14 };
+
 // [layer id pattern, paint overrides]; the first match wins.
 const PAINT_RULES = [
   [/^background$/, { "background-color": COLORS.land }],
@@ -85,8 +89,15 @@ function themeLayer(layer) {
 
 let themedStyle = null;
 
+const withPlaces = (style) => ({
+  ...style,
+  layers: style.layers.map((layer) => PLACE_ZOOM[layer.id]
+    ? { ...layer, minzoom: PLACE_ZOOM[layer.id], layout: { ...layer.layout, visibility: "visible" } }
+    : layer),
+});
+
 /** Liberty with the ShipGoods palette; fetched once per page load. */
-export function loadMapStyle() {
+export function loadMapStyle(places = false) {
   if (!themedStyle) {
     themedStyle = fetch(LIBERTY_STYLE)
       .then((res) => {
@@ -99,5 +110,5 @@ export function loadMapStyle() {
         throw err;
       });
   }
-  return themedStyle;
+  return places ? themedStyle.then(withPlaces) : themedStyle;
 }

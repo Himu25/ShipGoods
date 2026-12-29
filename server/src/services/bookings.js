@@ -5,9 +5,9 @@ import Booking from "../models/Booking.js";
 import Driver from "../models/Driver.js";
 import getRedisClient from "../redisClient.js";
 import { cancellationFee, offerWindowSeconds, pickupChangeMaxMeters, pickupWaitSeconds } from "../config/policies.js";
-import { pricePerKm } from "../config/price.js";
+import { distanceFare, FARES } from "../config/price.js";
 import { clearActiveTrip, moveActiveTripPickup } from "./activeTrip.js";
-import { BASE_FARE, FareError, isLatLng, measureRoute } from "./fare.js";
+import { FareError, isLatLng, measureRoute } from "./fare.js";
 import { haversineMeters, pickupLatLng } from "./geo.js";
 import { getIO } from "./socketService.js";
 
@@ -156,14 +156,14 @@ export async function quotePickupChange(booking, point) {
 
   // Keep the surcharges agreed at booking: a move to the next gate must not
   // add a night or rain charge that wasn't there before.
-  const perKm = pricePerKm[booking.vehicleType || booking.vehicleId?.type];
-  if (!perKm) throw new FareError("invalid_vehicle", "This booking has no vehicle type.");
+  const type = booking.vehicleType || booking.vehicleId?.type;
+  if (!FARES[type]) throw new FareError("invalid_vehicle", "This booking has no vehicle type.");
   const route = await measureRoute(point, destn);
-  const agreedRate = booking.price / (BASE_FARE + perKm * (booking.distance || route.distanceKm));
+  const agreedRate = booking.price / distanceFare(type, booking.distance || route.distanceKm);
   return {
     from: [current.lat, current.lng],
     point,
-    price: Number((agreedRate * (BASE_FARE + perKm * route.distanceKm)).toFixed(2)),
+    price: Math.round(agreedRate * distanceFare(type, route.distanceKm)),
     distance: route.distanceKm,
     duration: route.durationSeconds,
     fromOriginalMeters: fromOriginal,

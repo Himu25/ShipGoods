@@ -51,7 +51,7 @@ function Overview({ pickup, dropoff, drivers, type, route, preview }) {
   const points = route ? [...stops, ...route.points] : (pickup && !dropoff ? [pickup, ...nearby] : stops);
   const key = [pickup, dropoff, route ? "road" : "", !dropoff && type, !dropoff && !!nearby.length].join("|");
   return (
-    <BaseMap className={preview ? "sg-preview" : ""} center={stops[0] || DEFAULT_CENTER} zoom={stops.length ? 15 : 10}
+    <BaseMap places={!preview} className={preview ? "sg-preview" : ""} center={stops[0] || DEFAULT_CENTER} zoom={stops.length ? 15 : 10}
       zoomAnimation={!preview} dragging={!preview} touchZoom={!preview} doubleClickZoom={!preview}
       keyboard={!preview} scrollWheelZoom={!preview} boxZoom={!preview}
       maxBounds={INDIA_BOUNDS} minZoom={4} fitPadding={preview ? (dropoff ? 78 : 46) : 62}

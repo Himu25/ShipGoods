@@ -25,7 +25,7 @@ const dbName = "shipgoods_test_" + randomUUID().replaceAll("-", "");
 const PICKUP = [28.63, 77.21];
 const PHONE = "+919800000011";
 const realFetch = globalThis.fetch;
-let base, redis, user, token, rider, events, routingOffline;
+let base, redis, user, token, rider, events, routingOffline, roadEndsShort;
 
 before(async () => {
   Object.assign(process.env, {
@@ -46,6 +46,7 @@ before(async () => {
     if (target.includes("project-osrm")) {
       if (routingOffline) return Response.json({ code: "NoRoute" });
       const points = target.split("/driving/")[1].split("?")[0].split(";").map((p) => p.split(",").map(Number));
+      points.at(-1)[1] += roadEndsShort / 111320; // the nearest road can be some way from the pin
       return Response.json({ code: "Ok", routes: [{ distance: 10000, duration: 1200, geometry: { coordinates: points } }] });
     }
     return new Response("offline", { status: 503 });
@@ -87,6 +88,7 @@ after(async () => {
 beforeEach(async () => {
   events = [];
   routingOffline = false;
+  roadEndsShort = 0;
   Object.assign(process.env, { DEMO_DRIVER_SPEED_MPS: "10", DEMO_DRIVER_WAIT_SECONDS: "0" });
   await Promise.all([Booking.deleteMany(), InboundCall.deleteMany()]);
 });
@@ -117,6 +119,19 @@ const nothingLeft = async () => {
   return !drivers && !vehicles && !logins && !keys.filter((key) => !key.includes("MoveTrend")).length;
 };
 const locations = () => events.filter((event) => event.name === "locationUpdate");
+
+test("a pin set back from the road still gets a demo that reaches it", async () => {
+  process.env.DEMO_DRIVER_SPEED_MPS = "700";
+  roadEndsShort = 200;
+  const booking = await request();
+  assert.equal((await demo(booking)).status, 200);
+  await until(() => events.some((e) => e.name === "statusUpdated" && e.newStatus === "arrived"), "arrival at the pin");
+  await until(nothingLeft, "the demo to be cleaned up");
+
+  roadEndsShort = 900;
+  const remote = await demo(await request());
+  assert.deepEqual([remote.status, remote.code], [422, "pickup_off_road"], "says what to change");
+});
 
 test("a demo driver accepts, drives in over the socket, arrives, and is deleted", async () => {
   process.env.DEMO_DRIVER_SPEED_MPS = "700";
