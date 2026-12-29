@@ -1,0 +1,398 @@
+.page {
+  --blue: #154fea;
+  --ink: #0e2041;
+  --muted: #586981;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+  background: linear-gradient(180deg, #f3f7ff, white 32%);
+}
+
+.scene {
+  display: none;
+}
+
+.panel {
+  --gutter: clamp(18px, 6vw, 32px);
+  width: 100%;
+  margin: auto;
+  padding: max(24px, env(safe-area-inset-top)) max(var(--gutter), env(safe-area-inset-right))
+    max(24px, env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
+}
+
+.content {
+  width: 100%;
+  max-width: 410px;
+  margin: auto;
+}
+
+.brand {
+  display: flex;
+  justify-content: center;
+  font-size: clamp(23px, 6.7vw, 27px);
+  margin-bottom: clamp(20px, 4svh, 34px);
+}
+
+.content h1, .feedback {
+  text-align: center;
+}
+
+.content h1 {
+  font-size: clamp(1.625rem, 7.8vw, 2.15rem);
+  font-weight: 740;
+  line-height: 1.14;
+  letter-spacing: -0.038em;
+  text-wrap: balance;
+}
+
+/* The hint and feedback share one row so a response doesn't add a banner. */
+.feedback {
+  display: grid;
+  margin-top: 8px;
+  font-size: 0.91rem;
+  line-height: 1.5rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.feedback p { grid-area: 1 / 1; }
+.subtitle[aria-hidden="true"] { visibility: hidden; }
+.error, .success { font-weight: 550; font-size: 0.875rem; }
+.error { color: #ac1e36; }
+.success { color: #046349; }
+
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 19px;
+  margin-top: 26px;
+}
+
+.field label {
+  display: block;
+  font-size: 0.91rem;
+  font-weight: 600;
+  margin-bottom: 7px;
+}
+
+.field label span {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.control {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding-left: 15px;
+  background: white;
+  border-radius: 12px;
+  border: 1px solid #cbd4e2;
+  color: #64748b;
+  transition: border-color 150ms, box-shadow 150ms;
+}
+
+.control:focus-within {
+  color: var(--blue);
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px #154fea1a;
+}
+
+.control[data-invalid="true"] {
+  color: #ac1e36;
+  border-color: #d02c47;
+  box-shadow: 0 0 0 3px #d02c4712;
+}
+
+.control:has(input:autofill) { background: #eff5ff; }
+.control input:autofill { box-shadow: 0 0 0 100px #eff5ff inset; }
+
+.control input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  height: 50px;
+  border-radius: inherit;
+  background: transparent;
+  padding-right: 12px;
+  color: var(--ink);
+  font-size: 16px;
+}
+
+.control input::placeholder {
+  color: #758298;
+}
+
+.field p {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.79rem;
+  line-height: 1.45;
+}
+
+.control > svg, .reveal { flex-shrink: 0; }
+
+.reveal {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  font-size: 19px;
+}
+
+.reveal:hover {
+  color: var(--blue);
+}
+
+.submit {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  min-height: 54px;
+  background: linear-gradient(110deg, #1b61f7, #1244d9);
+  color: white;
+  font-weight: 650;
+  border-radius: 12px;
+  box-shadow: inset 0 1px 0 #ffffff38, 0 6px 16px -4px #154fea54;
+  transition: filter 150ms, transform 150ms;
+}
+
+.submit:enabled:hover {
+  filter: brightness(.92);
+}
+
+.submit:enabled:active {
+  transform: translateY(1px);
+}
+
+.content button:disabled {
+  opacity: 0.85;
+  cursor: wait;
+}
+
+.spinner {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  border: 2px solid #ffffff5c;
+  border-top-color: currentColor;
+  animation: spin .7s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
+}
+
+.content button:focus-visible {
+  outline: 3px solid #5180ff;
+  outline-offset: 2px;
+}
+
+.switch {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 3px;
+  margin-top: 12px;
+  font-size: 0.91rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+.switch button {
+  font-weight: 650;
+  color: var(--blue);
+  padding: 0 2px;
+  min-height: 44px;
+}
+
+.switch button:hover {
+  text-decoration: underline;
+}
+
+.page[data-mode="signup"] .form {
+  margin-top: 22px;
+  gap: 15px;
+}
+
+/* Maintain touch targets while making room for the extra signup fields. */
+@media (max-height: 740px) {
+  .panel {
+    padding-block: max(14px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-bottom));
+  }
+
+  .brand { margin-bottom: 18px; font-size: 23px; }
+  .page[data-mode="signup"] .form { margin-top: 16px; gap: 12px; }
+  .page[data-mode="signup"] .control input { height: 48px; }
+  .page[data-mode="signup"] .field label { margin-bottom: 5px; }
+  .page[data-mode="signup"] .switch { margin-top: 5px; }
+}
+
+@media (max-height: 630px) {
+  .page[data-mode="signup"] .brand { font-size: 20px; margin-bottom: 8px; }
+  .page[data-mode="signup"] h1 { font-size: 1.6rem; }
+  .page[data-mode="signup"] .feedback { margin-top: 3px; }
+  .page[data-mode="signup"] .form { margin-top: 10px; gap: 8px; }
+  .page[data-mode="signup"] .field label { margin-bottom: 3px; }
+  .page[data-mode="signup"] .submit { min-height: 48px; margin-top: 4px; }
+  .page[data-mode="signup"] .switch { margin-top: 2px; }
+}
+
+@media (max-width: 359px) {
+  .feedback, .switch { font-size: 0.875rem; }
+  .control { padding-left: 12px; gap: 8px; }
+  .control input { padding-right: 6px; }
+}
+
+@media (min-width: 560px) and (min-height: 760px) {
+  .page { background: #eff5fc; }
+  .panel {
+    max-width: 490px;
+    border-radius: 24px;
+    padding: 36px 40px;
+    background: white;
+    box-shadow: 0 12px 36px #0c34700d;
+  }
+}
+
+/* The decorative image is only fetched on desktop. */
+@media (min-width: 1024px) and (pointer: fine) {
+  .page {
+    --edge: clamp(14px, 1.55vw, 28px);
+    flex-direction: row;
+    padding: var(--edge);
+    justify-content: center;
+    background: white;
+  }
+
+  .scene {
+    display: block;
+    isolation: isolate;
+    flex: none;
+    overflow: hidden;
+    background: #b6dffc url("/brand/city-delivery.webp") 50% 67% / cover no-repeat;
+    /* Anchor the artwork to the viewport even if the form needs to scroll. */
+    --scene-height: min(78vw, 100svh - 2 * var(--edge), 1280px);
+    position: sticky;
+    top: calc((100svh - var(--scene-height)) / 2);
+    align-self: flex-start;
+    container-type: size;
+    width: min(52%, max(480px, 96svh), 880px);
+    height: var(--scene-height);
+    border-radius: 26px;
+    box-shadow: 0 12px 26px -15px #0c34704d;
+  }
+
+  .scene::before, .scene::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  .scene::before {
+    z-index: -1;
+    background:
+      radial-gradient(ellipse 100% 53% at 0 0, #051d4be8, transparent),
+      radial-gradient(ellipse 56% 34% at 95% 51%, #ffcf803b, transparent),
+      linear-gradient(177deg, #1046bbf5 0%, #1044a7d6 26%, #3275c23b 43%, transparent 56%),
+      linear-gradient(0deg, #031532a6, transparent 24%);
+  }
+
+  .scene::after {
+    background-image: radial-gradient(circle, #ffffff45 1px, transparent 1.3px);
+    background-size: 16px 16px;
+    mask-image: radial-gradient(ellipse 62% 45% at top right, black, transparent);
+  }
+
+  .sceneCopy {
+    display: block;
+    position: absolute;
+    left: 8%;
+    top: 8%;
+    color: white;
+  }
+
+  .kicker {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: min(3.2cqw, 2.6cqh);
+    font-size: clamp(10px, 1.7cqw, 14px);
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: .16em;
+  }
+
+  .kicker::before {
+    content: "";
+    width: 1.9em;
+    height: .95em;
+    transform: skewX(-24deg);
+    background: repeating-linear-gradient(90deg, #ff8a39 0 21%, transparent 21% 39%);
+  }
+
+  .headline {
+    font-size: min(9.1cqw, 7.7cqh);
+    letter-spacing: -.032em;
+    line-height: 1.06;
+    font-weight: 710;
+    text-shadow: 0 3px 18px #092b6824;
+  }
+
+  .headline span { color: #c3efff; }
+  .headline b { color: #ff8837; }
+
+  .route {
+    display: block;
+    position: absolute;
+    top: 11%;
+    right: 6%;
+    width: 30%;
+    color: #ffffffc9;
+    overflow: visible;
+    filter: drop-shadow(0 3px 5px #0021623d);
+  }
+
+  .panel {
+    display: flex;
+    flex: 1;
+    max-width: 860px;
+    margin: 0;
+    border-radius: 0;
+    padding: 32px clamp(34px, 5vw, 96px);
+    background: white;
+    box-shadow: none;
+  }
+
+  .content h1, .feedback { text-align: left; }
+  .brand { justify-content: flex-start; margin-bottom: clamp(28px, 5svh, 58px); font-size: 27px; }
+  .content h1 { font-size: clamp(2rem, 2.85vw, 2.7rem); }
+  .feedback { font-size: 1rem; margin-top: 10px; }
+  .form { margin-top: 32px; gap: 22px; }
+  .control input { height: 54px; }
+  .submit { margin-top: 8px; min-height: 56px; }
+  .switch { margin-top: 18px; font-size: 0.95rem; }
+  .page[data-mode="signup"] .brand { margin-bottom: 24px; }
+  .page[data-mode="signup"] .content h1 { font-size: clamp(1.9rem, 2.5vw, 2.25rem); }
+  .page[data-mode="signup"] .form { margin-top: 23px; gap: 15px; }
+}
+
+@media (min-width: 1024px) and (pointer: fine) and (max-height: 840px) {
+  .page[data-mode="signup"] .panel { padding-block: 8px; }
+  .page[data-mode="signup"] .brand { margin-bottom: 14px; }
+  .page[data-mode="signup"] .form { margin-top: 18px; gap: 12px; }
+  .page[data-mode="signup"] .control input { height: 48px; }
+  .page[data-mode="signup"] .switch { margin-top: 6px; }
+}

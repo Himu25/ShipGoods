@@ -1,0 +1,6 @@
+[mcp_servers.sarvam]
+command = "uvx"
+args = ["sarvam-mcp"]
+
+[mcp_servers.sarvam.env]
+SARVAM_API_KEY = "sk_7n24ywc1_ZnW1PFxigjccv5ocEkJceKPT"

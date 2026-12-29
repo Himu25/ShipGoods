@@ -30,12 +30,6 @@ body {
   color: #2563eb;
 }
 
-.sg-autocomplete .ant-select-selector {
-  border-radius: 12px !important;
-  min-height: 44px !important;
-  padding-block: 6px !important;
-}
-
 /* ── Driver jobs home ─────────────────────────────────── */
 .sg-driver-home {
   min-height: calc(100vh - var(--nav-height));

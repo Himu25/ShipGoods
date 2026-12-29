@@ -8,6 +8,7 @@ export default function AddDriverModal({ onCloseDriverModal }) {
   const [loading, setLoading] = useState(false);
   const [driverForm, setDriverForm] = useState({
     name: "",
+    phone: "",
     email: "",
     licenseNumber: "",
   });
@@ -18,7 +19,7 @@ export default function AddDriverModal({ onCloseDriverModal }) {
   };
 
   const closeModal = () => {
-    setDriverForm({ name: "", email: "", licenseNumber: "" });
+    setDriverForm({ name: "", phone: "", email: "", licenseNumber: "" });
     onCloseDriverModal();
   };
 
@@ -43,7 +44,7 @@ export default function AddDriverModal({ onCloseDriverModal }) {
         "Error adding driver:",
         error.response?.data || error.message
       );
-      toast.error("Error adding driver: " + error.message);
+      toast.error(error.response?.data?.message || "Error adding driver: " + error.message);
     } finally {
       setLoading(false);
     }
@@ -66,13 +67,26 @@ export default function AddDriverModal({ onCloseDriverModal }) {
             />
           </div>
           <div className="mb-4">
-            <label className="block text-sm font-medium mb-2">Email</label>
+            <label htmlFor="driver-phone" className="block text-sm font-medium mb-2">Phone number</label>
             <input
+              id="driver-phone"
+              type="tel"
+              name="phone"
+              value={driverForm.phone}
+              onChange={onDriverChange}
+              required
+              className="border rounded w-full p-2"
+            />
+            <p className="mt-1 text-xs text-slate-500">The driver will use this number to log in.</p>
+          </div>
+          <div className="mb-4">
+            <label htmlFor="driver-email" className="block text-sm font-medium mb-2">Email (optional)</label>
+            <input
+              id="driver-email"
               type="email"
               name="email"
               value={driverForm.email}
               onChange={onDriverChange}
-              required
               className="border rounded w-full p-2"
             />
           </div>

@@ -2,11 +2,11 @@ import { Server as SocketServer } from "socket.io";
 import { createAdapter } from "@socket.io/redis-adapter";
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
+import { publishAvailability, withdrawAvailability } from "./nearbyDrivers.js";
 import Driver from "../models/Driver.js";
 import Booking from "../models/Booking.js";
 import User from "../models/User.js";
 import {
-  checkPickupCallOnAccept,
   maybeTriggerArrivalCall,
   markCallDeclined,
   markCallMissed,
@@ -148,40 +148,29 @@ const initializeSocket = (server, redisClient, corsOrigin = "*") => {
       );
     });
 
-    socket.on("requestPickup", async ({ driverIds, bookingData } = {}) => {
-      if (socket.data.role !== "user") return;
-      const ids = (driverIds || []).map((id) => id?.toString?.() || id);
-      for (const driverId of ids) {
-        // Room-based delivery via the adapter reaches the driver's socket
-        // on whichever server instance it's connected to.
-        io.to(`driver:${driverId}`).emit("pickupRequested", bookingData);
-      }
-    });
-
-    // The REST accept (/booking/accept) is the source of truth and already
-    // set up the Redis trip state; this event only tells the rider.
-    socket.on("acceptBooking", async ({ bookingId } = {}) => {
+    // Only the jobs screen opts into new offers. Driver tracking and other
+    // tabs can share a login without advertising an available vehicle.
+    const withdraw = async () => {
+      if (!socket.data.offering) return;
       try {
-        const booking = await loadDriverBooking(socket, bookingId);
-        if (!booking || booking.status !== "accepted") return;
-        const userId = String(booking.userId);
-        const driverId = socket.data.driverId;
-
-        // Already within the call window at accept time -> call now.
-        checkPickupCallOnAccept({ io, redis: redisClient, driverId }).catch((error) => {
-          console.error("Pickup call check on accept failed:", error.message);
-        });
-
-        const driver = await Driver.findById(driverId).select("name demo").lean();
-        io.to(`user:${userId}`).emit("bookingAccepted", {
-          bookingId,
-          driverId,
-          driverName: driver?.name,
-          isDemoBot: driver?.demo === "bot",
-        });
-        console.log(`Booking accepted by driver ${driverId}, notified user ${userId}`);
+        await withdrawAvailability(socket.data.driverId, socket.id);
       } catch (error) {
-        console.error("acceptBooking:", error.message);
+        console.error("Unable to withdraw availability:", error.message);
+      }
+    };
+    socket.on("driverReady", async ({ latitude, longitude } = {}, ack) => {
+      const driverId = socket.data.driverId;
+      if (typeof ack !== "function" || socket.data.role !== "driver" || !driverId) return;
+      if (!isValidCoordinate(latitude, longitude)) return ack(false);
+      try {
+        socket.data.offering = true;
+        await socket.join("offers:" + driverId);
+        const ready = await publishAvailability(driverId, socket.id, latitude, longitude);
+        if (!socket.connected) return withdraw();
+        ack(ready);
+      } catch (error) {
+        console.error("Could not update availability:", error.message);
+        ack(false);
       }
     });
 
@@ -332,9 +321,7 @@ const initializeSocket = (server, redisClient, corsOrigin = "*") => {
 
     socket.on("disconnect", () => {
       console.log("Client disconnected:", socket.id);
-      // Nothing to clean up manually — "user:<id>" and "driver:<id>" are
-      // Socket.IO rooms, and Socket.IO drops a socket from all its rooms
-      // automatically on disconnect.
+      void withdraw();
     });
   });
 };

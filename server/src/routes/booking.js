@@ -1,6 +1,9 @@
 import express from "express";
 import mongoose from "mongoose";
 import Booking from "../models/Booking.js";
+import { findNearbyDrivers, takingOffers, PICKUP_RADIUS_M } from "../services/nearbyDrivers.js";
+import { getIO } from "../services/socketService.js";
+import Vehicle from "../models/Vehicle.js";
 import Driver from "../models/Driver.js";
 import {
   authenticateToken,
@@ -9,15 +12,28 @@ import {
   resolveDriverId,
 } from "../middleware/index.js";
 import getRedisClient from "../redisClient.js";
-import { cacheActiveTrip, clearActiveTrip } from "../services/voice/arrivalDetector.js";
+import { cacheActiveTrip, checkPickupCallOnAccept, clearActiveTrip } from "../services/voice/arrivalDetector.js";
 import { haversineMeters, pickupLatLng } from "../services/voice/geo.js";
-import { scheduleBotForBooking } from "../services/demo/botDriver.js";
 
 const router = express.Router();
 
 // Offers a driver can see: recent and within reach of where they are.
 const PENDING_MAX_AGE_MS = 15 * 60 * 1000;
-const PENDING_RADIUS_M = 15000;
+
+function offerDeadline(createdAt, scheduledTime) {
+  return new Date(Math.min(
+    createdAt.getTime() + PENDING_MAX_AGE_MS,
+    scheduledTime ? new Date(scheduledTime).getTime() : Infinity
+  ));
+}
+
+// Return a consistent status after the offer window, including for older
+// bookings that predate offerExpiresAt. Keep the booking in the history.
+function presentBooking(booking) {
+  if (booking.status !== "pending") return booking;
+  const deadline = booking.offerExpiresAt || offerDeadline(booking.createdAt, booking.isScheduled && booking.scheduledTime);
+  return { ...booking.toObject(), offerExpiresAt: deadline, status: deadline <= new Date() ? "expired" : "pending" };
+}
 
 // Statuses a driver moves a booking through after accepting it.
 const DRIVER_STATUSES = ["arrived", "collected", "completed", "cancelled"];
@@ -50,43 +66,37 @@ router.get(
   requireDriver,
   async (req, res) => {
     try {
-      const driver = await Driver.findById(req.driverId).select("currentLocation").lean();
+      const driver = await Driver.findOne({ _id: req.driverId, ...takingOffers() })
+        .select("currentLocation vehicleId").populate("vehicleId", "type").lean();
+      if (!driver?.vehicleId) return res.json({ bookings: [] });
       const [lng, lat] = driver?.currentLocation?.coordinates || [];
-      const recent = await Booking.find({
+      const recent = Booking.find({
         status: "pending",
-        isScheduled: { $ne: true },
-        createdAt: { $gte: new Date(Date.now() - PENDING_MAX_AGE_MS) },
+        $nor: [{ isScheduled: true, scheduledTime: { $lte: new Date() } }],
+        $or: [{ vehicleType: { $exists: false } }, { vehicleType: driver?.vehicleId?.type || "" }],
+        createdAt: { $gt: new Date(Date.now() - PENDING_MAX_AGE_MS) },
+        offerExpiresAt: { $not: { $lte: new Date() } },
       })
         .sort({ createdAt: -1 })
-        .limit(50)
-        .lean();
-      // Booking.src is [lat, lng] (not GeoJSON), so distance is filtered here.
-      const bookings = recent
-        .filter((b) => {
-          const p = pickupLatLng(b.src);
-          return p && Number.isFinite(lat) && haversineMeters(lat, lng, p.lat, p.lng) <= PENDING_RADIUS_M;
-        })
-        .slice(0, 10);
+        .lean()
+        .cursor();
+      // Limit after the radius check so busy cities cannot hide a local offer.
+      const bookings = [];
+      try {
+        for await (const offer of recent) {
+          const p = pickupLatLng(offer.src);
+          if (p && Number.isFinite(lat) && haversineMeters(lat, lng, p.lat, p.lng) <= PICKUP_RADIUS_M) {
+            bookings.push(offer);
+            if (bookings.length === 10) break;
+          }
+        }
+      } finally {
+        await recent.close();
+      }
       res.status(200).json({ bookings });
     } catch (error) {
       console.error("Pending bookings error:", error.message);
       res.status(500).json({ message: "Error fetching pending bookings." });
-    }
-  }
-);
-
-/** Driver marks themselves available again (demo / after trip). */
-router.post(
-  "/booking/free-driver",
-  authenticateToken,
-  requireDriver,
-  async (req, res) => {
-    try {
-      await Driver.findByIdAndUpdate(req.driverId, { isAvailable: true });
-      res.status(200).json({ message: "Driver is available." });
-    } catch (error) {
-      console.error("Free driver error:", error.message);
-      res.status(500).json({ message: "Error freeing driver." });
     }
   }
 );
@@ -106,6 +116,7 @@ router.post(
       destnText,
       isScheduled,
       scheduledTime,
+      vehicleType,
     } = req.body;
 
     // Coordinates are stored [lat, lng] throughout this codebase (see geo.js).
@@ -116,7 +127,19 @@ router.post(
       return res.status(400).json({ message: "A positive price is required." });
     }
 
+    if (isScheduled && !(Date.parse(scheduledTime) > Date.now())) {
+      return res.status(400).json({ message: "Choose a future pickup time." });
+    }
+    if (!Vehicle.schema.path("type").enumValues.includes(vehicleType)) {
+      return res.status(400).json({ message: "Choose a valid vehicle." });
+    }
+
     try {
+      const [latitude, longitude] = src.coordinates;
+      const drivers = await findNearbyDrivers({ latitude, longitude }, vehicleType);
+      if (!drivers.length && req.body.waitForDriver !== true) {
+        return res.status(409).json({ message: "No drivers available. Refresh or choose another vehicle." });
+      }
       const savedBooking = await Booking.create({
         distance,
         duration,
@@ -127,18 +150,19 @@ router.post(
         srcText,
         destnText,
         status: "pending",
+        offerExpiresAt: offerDeadline(new Date(), isScheduled && scheduledTime),
         isScheduled: Boolean(isScheduled),
-        scheduledTime,
+        scheduledTime: isScheduled ? scheduledTime : undefined,
+        vehicleType,
       });
+
+      const rooms = drivers.map(driver => "offers:" + driver._id);
+      if (rooms.length) getIO()?.to(rooms).emit("pickupRequested", savedBooking);
 
       res.status(201).json({
         message: "Booking added successfully.",
         booking: savedBooking,
       });
-
-      scheduleBotForBooking(savedBooking).catch((err) =>
-        console.error("Demo bot scheduling failed:", err.message)
-      );
     } catch (error) {
       console.error("Create booking error:", error.message);
       const status = error.name === "ValidationError" ? 400 : 500;
@@ -146,6 +170,23 @@ router.post(
     }
   }
 );
+
+// Race safely with driver acceptance. Only one pending-state update wins.
+router.put("/booking/:id/cancel", authenticateToken, authorizeRole("user"), async (req, res) => {
+  if (!validId(req, res, "id")) return;
+  try {
+    const booking = await Booking.findOneAndUpdate(
+      { _id: req.params.id, userId: req.user.id, status: "pending", offerExpiresAt: { $not: { $lte: new Date() } } },
+      { status: "cancelled" },
+      { new: true }
+    );
+    if (!booking) return res.status(409).json({ message: "This request is no longer pending." });
+    getIO()?.to("user:" + req.user.id).emit("statusUpdated", { bookingId: booking.id, newStatus: "cancelled" });
+    res.json({ booking });
+  } catch {
+    res.status(500).json({ message: "Could not cancel pickup. Please try again." });
+  }
+});
 
 router.get(
   "/booking/scheduled/:driverId",
@@ -171,6 +212,66 @@ router.get(
   }
 );
 
+async function activateTracking(booking) {
+  const driverId = String(booking.driverId);
+  const pickup = pickupLatLng(booking.src);
+  const redis = getRedisClient();
+  await redis.set(`driverAssignedToUser:${driverId}`, String(booking.userId));
+  await cacheActiveTrip(redis, {
+    driverId,
+    userId: booking.userId,
+    bookingId: booking._id,
+    pickupLat: pickup.lat,
+    pickupLng: pickup.lng,
+  });
+  const io = getIO();
+  if (io) checkPickupCallOnAccept({ io, redis, driverId }).catch(error => {
+    console.error("Pickup call check on accept failed:", error.message);
+  });
+}
+
+// Reserve one driver for one trip. Release only our own reservation if the
+// customer cancels or another driver claims the booking in the meantime.
+async function claimTrip(driverFilter, bookingFilter, changes) {
+  const reserved = await Driver.updateOne(
+    { ...driverFilter, isAvailable: true, activeBookingId: null },
+    { isAvailable: false, activeBookingId: bookingFilter._id }
+  );
+  if (!reserved.matchedCount) return null;
+  let booking;
+  try {
+    booking = await Booking.findOneAndUpdate(bookingFilter, { ...changes, startedAt: new Date() }, { new: true });
+    return booking;
+  } finally {
+    if (!booking) {
+      await Driver.updateOne(
+        { _id: driverFilter._id, activeBookingId: bookingFilter._id },
+        { isAvailable: true, $unset: { activeBookingId: 1 } }
+      );
+    }
+  }
+}
+
+router.post("/booking/:id/start", authenticateToken, requireDriver, async (req, res) => {
+  if (!validId(req, res, "id")) return;
+  try {
+    const booking = await claimTrip(
+      { _id: req.driverId, demo: { $exists: false } },
+      { _id: req.params.id, driverId: req.driverId, status: "accepted", isScheduled: true,
+        scheduledTime: { $lte: new Date() }, startedAt: null },
+      {}
+    );
+    if (!booking) return res.status(409).json({ message: "Check the scheduled time and finish any active trip first." });
+    await activateTracking(booking);
+    getIO()?.to("user:" + booking.userId).emit("statusUpdated", {
+      bookingId: booking.id, newStatus: "accepted", startedAt: booking.startedAt,
+    });
+    res.json({ booking });
+  } catch {
+    res.status(500).json({ message: "Could not start this trip. Refresh your schedule." });
+  }
+});
+
 router.post("/booking/accept", authenticateToken, requireDriver, async (req, res) => {
   const { bookingId } = req.body;
   const driverId = req.driverId;
@@ -179,53 +280,40 @@ router.post("/booking/accept", authenticateToken, requireDriver, async (req, res
   }
 
   try {
-    const driver = await Driver.findById(driverId);
-    if (!driver) {
-      return res.status(404).json({ message: "Driver not found." });
+    const offer = await Booking.findById(bookingId);
+    if (!offer) return res.status(404).json({ message: "Booking not found." });
+    if (presentBooking(offer).status !== "pending") {
+      return res.status(409).json({ message: "This offer is no longer available." });
     }
 
-    // Atomic claim: only one concurrent request can match status:"pending"
-    // and flip it to "accepted" for a given booking. A plain
-    // findById -> check -> save lets two near-simultaneous requests both
-    // read "pending" before either writes, so both pass the check.
-    const updatedBooking = await Booking.findOneAndUpdate(
-      { _id: bookingId, status: "pending" },
-      { driverId, vehicleId: driver.vehicleId, status: "accepted" },
-      { new: true }
-    );
-
-    if (!updatedBooking) {
-      const existing = await Booking.findById(bookingId);
-      if (!existing) {
-        return res.status(404).json({ message: "Booking not found." });
-      }
-      return res.status(400).json({
-        message:
-          existing.status === "accepted"
-            ? "Booking has already been accepted by another driver."
-            : "Booking is not available for acceptance.",
-      });
+    // Recheck proximity and vehicle class in case the driver has moved or
+    // changed vehicles while the offer was open.
+    const pickup = pickupLatLng(offer.src);
+    const driver = await Driver.findOne({ _id: driverId, ...takingOffers() })
+      .populate("vehicleId", "type").lean();
+    if (!driver) return res.status(409).json({ message: "Go online with your current location to accept trips." });
+    const [lng, lat] = driver.currentLocation.coordinates;
+    if (!pickup || haversineMeters(lat, lng, pickup.lat, pickup.lng) > PICKUP_RADIUS_M) {
+      return res.status(409).json({ message: "This pickup is outside your service area." });
+    }
+    if (!driver.vehicleId || (offer.vehicleType && driver.vehicleId.type !== offer.vehicleType)) {
+      return res.status(400).json({ message: "This booking needs a different vehicle." });
     }
 
-    if (!updatedBooking.isScheduled) {
-      driver.isAvailable = false;
-      await driver.save();
-    }
+    const filter = { _id: bookingId, status: "pending", offerExpiresAt: { $not: { $lte: new Date() } } };
+    const changes = { driverId, vehicleId: driver.vehicleId._id, status: "accepted" };
+    const updatedBooking = offer.isScheduled
+      ? await Booking.findOneAndUpdate(filter, changes, { new: true })
+      : await claimTrip({ _id: driverId, vehicleId: driver.vehicleId._id, ...takingOffers() }, filter, changes);
+    if (!updatedBooking) return res.status(409).json({ message: "This offer is no longer available." });
 
-    // Route this driver's live location to the rider and arm the pickup
-    // call here, so neither depends on the client's acceptBooking emit.
-    const redis = getRedisClient();
-    await redis.set(`driverAssignedToUser:${driverId}`, String(updatedBooking.userId));
-    const pickup = pickupLatLng(updatedBooking.src);
-    if (pickup) {
-      await cacheActiveTrip(redis, {
-        driverId,
-        userId: updatedBooking.userId,
-        bookingId: updatedBooking._id,
-        pickupLat: pickup.lat,
-        pickupLng: pickup.lng,
-      });
-    }
+    // Notify from the committed booking, even if the driver's jobs screen
+    // disconnects as it navigates to the trip map.
+    const io = getIO();
+    io?.to("user:" + updatedBooking.userId).emit("bookingAccepted", {
+      bookingId, driverId, driverName: driver.name,
+    });
+    if (!updatedBooking.isScheduled) await activateTracking(updatedBooking);
 
     res.status(200).json({
       message: "Booking accepted successfully.",
@@ -243,7 +331,7 @@ router.get("/bookings", authenticateToken, async (req, res) => {
       .populate("userId", "name email phone")
       .sort({ createdAt: -1 });
 
-    res.status(200).json(bookings);
+    res.status(200).json(bookings.map(presentBooking));
   } catch (error) {
     console.error("List bookings error:", error.message);
     res.status(500).json({ message: "Error fetching booking." });
@@ -273,7 +361,7 @@ router.get("/booking/:id", authenticateToken, async (req, res) => {
       return res.sendStatus(403);
     }
 
-    res.status(200).json({ booking });
+    res.status(200).json({ booking: presentBooking(booking) });
   } catch (error) {
     console.error("Get booking error:", error.message);
     res.status(500).json({ message: "Error fetching booking." });
@@ -298,7 +386,8 @@ router.put(
 
       // Only the driver assigned to the booking can move it along.
       const updatedBooking = await Booking.findOneAndUpdate(
-        { _id: req.params.bookingId, driverId: req.driverId },
+        { _id: req.params.bookingId, driverId: req.driverId, status: { $in: ["accepted", "arrived", "collected"] },
+          ...(status === "cancelled" ? {} : { $or: [{ isScheduled: { $ne: true } }, { startedAt: { $ne: null } }] }) },
         updateFields,
         { new: true }
       );
@@ -307,9 +396,12 @@ router.put(
         return res.status(404).json({ message: "Booking not found." });
       }
 
-      if (status === "completed" || status === "cancelled") {
-        await Driver.findByIdAndUpdate(updatedBooking.driverId, { isAvailable: true });
-        await clearActiveTrip(getRedisClient(), updatedBooking.driverId);
+      if ((!updatedBooking.isScheduled || updatedBooking.startedAt) && (status === "completed" || status === "cancelled")) {
+        const released = await Driver.updateOne(
+          { _id: updatedBooking.driverId, $or: [{ activeBookingId: updatedBooking._id }, { activeBookingId: null }] },
+          { isAvailable: true, $unset: { activeBookingId: 1, availableUntil: 1, availabilitySocketId: 1 } }
+        );
+        if (released.matchedCount) await clearActiveTrip(getRedisClient(), updatedBooking.driverId);
       }
 
       res.status(200).json({

@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import dotenv from "dotenv";
+import { seedPhone } from "./seedPhone.js";
 import User from "../src/models/User.js";
 import Driver from "../src/models/Driver.js";
 import Vehicle from "../src/models/Vehicle.js";
@@ -53,12 +54,14 @@ async function seed() {
     admin = await User.create({
       name: "Seed Admin",
       email: "admin@seed.shipgoods.local",
+      phone: seedPhone("admin@seed.shipgoods.local"),
+      phoneLogin: true,
       password: process.env.defaultPass || "123456789",
       role: "admin",
     });
-    console.log("Created admin:", admin.email);
+    console.log("Created admin:", admin.phone);
   } else {
-    console.log("Using existing admin:", admin.email);
+    console.log("Using existing admin:", admin.phone);
   }
 
   const defaultPass = process.env.defaultPass || "123456789";
@@ -92,12 +95,14 @@ async function seed() {
     await User.create({
       name: c.name,
       email,
+      phone: seedPhone(email),
+      phoneLogin: true,
       password: defaultPass,
       role: "driver",
       driverId: driver._id,
     });
 
-    created.push({ name: c.name, email, model: c.model, plate: c.plate, km: c.km, lat, lng });
+    created.push({ name: c.name, phone: seedPhone(email), model: c.model, plate: c.plate, km: c.km, lat, lng });
   }
 
   console.log("\nSeeded cab drivers (password for all):", defaultPass);

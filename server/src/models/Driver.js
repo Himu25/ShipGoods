@@ -14,6 +14,10 @@ const driverSchema = new mongoose.Schema({
     type: Boolean,
     default: true,
   },
+  activeBookingId: { type: mongoose.Schema.Types.ObjectId, ref: "Booking" },
+  availableUntil: Date,
+  lastOnlineAt: Date,
+  availabilitySocketId: { type: String, select: false },
   currentLocation: {
     type: {
       type: String,
@@ -34,9 +38,7 @@ const driverSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: "Vehicle",
   },
-  // Showcase mode only (DEMO_MODE=true): "filler" = stationary driver
-  // added so a new area always has nearby drivers; "bot" = one per
-  // customer, auto-accepts their bookings and drives to the pickup.
+  // Exclude legacy demo records from live offers and customer maps.
   demo: {
     type: String,
     enum: ["filler", "bot"],

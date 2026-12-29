@@ -4,10 +4,14 @@ import { useSelector } from "react-redux";
 import axios from "axios";
 import { Card, Button, Spin, message, Tag } from "antd"; // Importing necessary Ant Design components
 import { ArrowRightOutlined } from "@ant-design/icons";
+import { useRouter } from "next/navigation";
 import moment from "moment";
 
 export default function Page() {
   const { token, id } = useSelector((state) => state.auth);
+  const router = useRouter();
+  const [starting, setStarting] = useState("");
+  const [now, setNow] = useState(Date.now);
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -48,10 +52,23 @@ export default function Page() {
   const formatDateTime = (dateString) =>
     moment(dateString).format("MMMM Do YYYY, h:mm:ss a");
 
-  const canStartBooking = (scheduledTime) => {
-    const now = moment();
-    const scheduledMoment = moment(scheduledTime);
-    return now.isAfter(scheduledMoment);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 10000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const startTrip = async booking => {
+    setStarting(booking._id);
+    try {
+      if (!booking.startedAt) {
+        await axios.post(`${process.env.NEXT_PUBLIC_API_BASE_URL}/api/booking/${booking._id}/start`, {}, { timeout: 12000 });
+      }
+      router.push("/driver/map/" + booking._id);
+    } catch (err) {
+      message.error(err.response?.data?.message || "Could not start trip. Check your schedule.");
+      setStarting("");
+      fetchBookings();
+    }
   };
 
   if (loading) {
@@ -82,7 +99,7 @@ export default function Page() {
         <div key={booking._id} className="mb-2">
           <Card
             title={
-              <div className="flex justify-between items-center">
+              <div className="flex flex-wrap justify-between items-center gap-2 py-3 whitespace-normal">
                 <div className="flex items-center">
                   <h2 className="text-base font-semibold">{booking.srcText}</h2>
                   <ArrowRightOutlined className="mx-2 text-gray-500" />
@@ -99,7 +116,7 @@ export default function Page() {
             }
             className="shadow-md hover:shadow-lg transition-shadow duration-300"
           >
-            <div className="text-gray-800 flex flex-row justify-between">
+            <div className="text-gray-800 flex flex-wrap gap-3 justify-between">
               <div>
                 <p className="mb-0.5 text-sm">
                   <strong>Distance:</strong> {booking.distance} km
@@ -123,12 +140,11 @@ export default function Page() {
                 </Button>
                 <Button
                   type="default"
-                  disabled={!canStartBooking(booking.scheduledTime)}
-                  href={`/user/bookings/${booking._id}`}
+                  disabled={!!starting || Date.parse(booking.scheduledTime) > now}
+                  loading={starting === booking._id}
+                  onClick={() => startTrip(booking)}
                 >
-                  {canStartBooking(booking.scheduledTime)
-                    ? "Start"
-                    : "Waiting to Start"}
+                  {booking.startedAt ? "Resume" : "Start trip"}
                 </Button>
               </div>
             </div>

@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import dotenv from "dotenv";
-import bcrypt from "bcryptjs";
+import { seedPhone } from "./seedPhone.js";
 import User from "../src/models/User.js";
 import Driver from "../src/models/Driver.js";
 import Vehicle from "../src/models/Vehicle.js";
@@ -47,12 +47,14 @@ async function seed() {
     admin = await User.create({
       name: "Seed Admin",
       email: "admin@seed.shipgoods.local",
+      phone: seedPhone("admin@seed.shipgoods.local"),
+      phoneLogin: true,
       password: process.env.defaultPass || "123456789",
       role: "admin",
     });
-    console.log("Created admin:", admin.email);
+    console.log("Created admin:", admin.phone);
   } else {
-    console.log("Using existing admin:", admin.email);
+    console.log("Using existing admin:", admin.phone);
   }
 
   const defaultPass = process.env.defaultPass || "123456789";
@@ -90,6 +92,8 @@ async function seed() {
     await User.create({
       name: o.name,
       email,
+      phone: seedPhone(email),
+      phoneLogin: true,
       password: defaultPass,
       role: "driver",
       driverId: driver._id,
@@ -97,7 +101,7 @@ async function seed() {
 
     created.push({
       name: o.name,
-      email,
+      phone: seedPhone(email),
       type: o.type,
       approxMeters: metersOffset(DEFAULT_LAT, DEFAULT_LNG, o.dLat, o.dLng),
       lat,
@@ -107,7 +111,7 @@ async function seed() {
 
   console.log("\nSeeded drivers (password for all):", defaultPass);
   console.table(created);
-  console.log(`Admin login: ${admin.email} / ${defaultPass}`);
+  console.log(`Admin login: ${admin.phone} / ${defaultPass}`);
   await mongoose.disconnect();
 }
 

@@ -37,10 +37,8 @@ services:
       # Numbers verified (OTP) in Sarvam; those customers are called directly.
       - key: VOICE_ALLOWED_NUMBERS
         sync: false
-      # Showcase: 5 nearby drivers per area + a bot that accepts each
-      # customer's booking and drives to the pickup.
       - key: DEMO_MODE
-        value: "true"
+        value: "false"
 
   # Next.js frontend. NEXT_PUBLIC_* values are baked in at build time, so
   # set them before the first deploy (and redeploy after changing them).

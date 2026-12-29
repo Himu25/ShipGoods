@@ -9,6 +9,7 @@ export default async function page({ params }) {
   const fetchBookingDetails = async () => {
     const res = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}/api/booking/${id}`, {
       method: "GET",
+      cache: "no-store",
       headers: {
         Authorization: `Bearer ${token.value}`,
       },
@@ -24,10 +25,14 @@ export default async function page({ params }) {
   let bookingDetails;
   try {
     bookingDetails = await fetchBookingDetails();
-    console.log(bookingDetails);
   } catch (error) {
     console.error(error);
-    return <div>Error fetching booking details.</div>;
+    return (
+      <div className="mx-auto max-w-md p-8 text-center">
+        <p role="alert">Couldn’t load your booking information.</p>
+        <a className="mt-4 inline-block font-semibold text-blue-700" href="">Try again</a>
+      </div>
+    );
   }
 
   return (

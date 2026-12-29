@@ -11,7 +11,7 @@ import { bearingDegrees } from "@/utils/geo";
 import {
   pickupIcon,
   dropoffIcon,
-  liveDriverIcon,
+  getLiveVehicleIcon,
   DEFAULT_CENTER,
   ROUTE_LINE_STYLES,
 } from "@/utils/mapIcons";
@@ -109,8 +109,7 @@ const DriverMap = ({ booking, token }) => {
 
   const updateBookingStatus = async () => {
     setLoading(true);
-    let nextStatus = validStatuses[currentStatus + 1];
-    if (nextStatus === "arrived") nextStatus = "collected";
+    const nextStatus = validStatuses[currentStatus + 1];
 
     try {
       await axios.put(
@@ -160,9 +159,8 @@ const DriverMap = ({ booking, token }) => {
   const isButtonDisabled = currentStatus >= validStatuses.length - 1;
   const nextStatusLabel = validStatuses[currentStatus + 1];
   const buttonLabel =
-    nextStatusLabel === "arrived" || nextStatusLabel === "collected"
-      ? "Mark Collected"
-      : "Mark Complete";
+    nextStatusLabel === "arrived" ? "Mark Arrived"
+      : nextStatusLabel === "collected" ? "Mark Collected" : "Mark Complete";
   const statusKey = validStatuses[currentStatus];
   const collectedIndex = validStatuses.indexOf("collected");
 
@@ -250,7 +248,7 @@ const DriverMap = ({ booking, token }) => {
               onOffRoute={requestReroute}
             />
           )}
-          <SmoothMarker target={carTarget} icon={liveDriverIcon} posRef={carPosRef} />
+          <SmoothMarker target={carTarget} icon={getLiveVehicleIcon(booking.vehicleId?.type || booking.vehicleType)} posRef={carPosRef} />
           {pickupLocation && currentStatus >= 1 && (
             <Marker
               position={[pickupLocation.lat, pickupLocation.lng]}

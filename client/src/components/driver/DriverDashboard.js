@@ -4,12 +4,12 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { io } from "socket.io-client";
 import axios from "axios";
 import { toast } from "react-hot-toast";
-import { useRouter, usePathname } from "next/navigation";
+import { useRouter } from "next/navigation";
 
 const SOCKET_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:3000";
+  process.env.NEXT_PUBLIC_SOCKET_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:3000";
 const OFFER_SEC = 30;
-const OSRM = "https://router.project-osrm.org/route/v1/driving";
+
 
 function formatDuration(durationInSeconds = 0) {
   const minutes = Math.max(1, Math.round(Number(durationInSeconds) / 60));
@@ -20,85 +20,6 @@ function formatPrice(price = 0) {
   return `₹${Number(price).toFixed(0)}`;
 }
 
-function haversineMeters(lat1, lng1, lat2, lng2) {
-  const R = 6371000;
-  const toRad = (d) => (d * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(a));
-}
-
-function bearingDegrees(lat1, lng1, lat2, lng2) {
-  const toRad = (d) => (d * Math.PI) / 180;
-  const toDeg = (r) => (r * 180) / Math.PI;
-  const φ1 = toRad(lat1);
-  const φ2 = toRad(lat2);
-  const Δλ = toRad(lng2 - lng1);
-  const y = Math.sin(Δλ) * Math.cos(φ2);
-  const x =
-    Math.cos(φ1) * Math.sin(φ2) -
-    Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ);
-  return (toDeg(Math.atan2(y, x)) + 360) % 360;
-}
-
-/** Walk meters along an OSRM road path (same idea as the earlier auto-driver). */
-function advanceAlongRoad(path, pathIndex, lat, lng, metersPerTick) {
-  let remaining = metersPerTick;
-  let i = pathIndex;
-  let curLat = lat;
-  let curLng = lng;
-  let heading = 0;
-
-  while (remaining > 0 && i < path.length) {
-    const target = path[i];
-    const dist = haversineMeters(curLat, curLng, target.lat, target.lng);
-    heading = bearingDegrees(curLat, curLng, target.lat, target.lng);
-
-    if (dist <= remaining || dist < 0.5) {
-      remaining -= dist;
-      curLat = target.lat;
-      curLng = target.lng;
-      i += 1;
-      continue;
-    }
-
-    const ratio = remaining / dist;
-    curLat = curLat + (target.lat - curLat) * ratio;
-    curLng = curLng + (target.lng - curLng) * ratio;
-    remaining = 0;
-  }
-
-  return {
-    lat: curLat,
-    lng: curLng,
-    pathIndex: i,
-    heading,
-    arrived: i >= path.length,
-  };
-}
-
-async function fetchRoad(lat1, lng1, lat2, lng2) {
-  try {
-    const url = `${OSRM}/${lng1},${lat1};${lng2},${lat2}?overview=full&geometries=geojson`;
-    const res = await fetch(url);
-    const data = await res.json();
-    if (data.code !== "Ok") return null;
-    return data.routes[0].geometry.coordinates.map(([lng, lat]) => ({
-      lat,
-      lng,
-    }));
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Professional trip offer card (Uber-style): bottom sheet, fare, ETA,
- * pickup/drop, countdown bar, Accept / dismiss — not a phone dialer.
- */
 function TripOfferCard({
   booking,
   secondsLeft,
@@ -132,7 +53,7 @@ function TripOfferCard({
             <span className="sg-offer__brand-mark">SG</span>
             <div>
               <p className="sg-offer__brand-title">ShipGoods</p>
-              <p className="sg-offer__brand-sub">New trip offer · {secondsLeft}s</p>
+              <p className="sg-offer__brand-sub">{booking.isScheduled ? "Scheduled pickup" : "New trip offer"} · {secondsLeft}s</p>
             </div>
           </div>
         </div>
@@ -146,6 +67,12 @@ function TripOfferCard({
             {formatDuration(booking?.duration)}
           </span>
         </div>
+
+        {booking.isScheduled && (
+          <p className="sg-offer__rider">
+            Pickup on {new Date(booking.scheduledTime).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
+          </p>
+        )}
 
         <div className="sg-offer__route">
           <div className="sg-offer__leg">
@@ -189,212 +116,114 @@ function TripOfferCard({
 }
 
 const DriverDashboard = ({ driverId, token }) => {
+  const [activeTrip, setActiveTrip] = useState("");
   const [online, setOnline] = useState(false);
   const [incoming, setIncoming] = useState(null);
   const [secondsLeft, setSecondsLeft] = useState(OFFER_SEC);
   const [accepting, setAccepting] = useState(false);
-  const [enRoute, setEnRoute] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [issue, setIssue] = useState("");
   const socketRef = useRef(null);
   const acceptLock = useRef(false);
-  const driveTimer = useRef(null);
+
   // Offers this driver declined; the pending poll and socket pushes would
   // otherwise re-offer the same booking every few seconds.
   const declinedIds = useRef(new Set());
   const router = useRouter();
-  const pathname = usePathname();
 
-  const goOnline = useCallback(async () => {
-    if (!token) {
-      toast.error("Missing auth token — please log in again");
-      return;
-    }
-    try {
-      if (!socketRef.current) {
-        const socket = io(SOCKET_URL, {
-          // websocket-only: a long-lived single connection, so it never
-          // needs load-balancer sticky sessions the way the polling
-          // fallback (a sequence of separate HTTP requests) would.
-          transports: ["websocket"],
-          reconnection: true,
-          reconnectionAttempts: Infinity,
-          reconnectionDelay: 800,
-          // Verified server-side (socket.io `io.use` middleware) — the
-          // server derives the real driverId from this token rather than
-          // trusting whatever id a client claims in driverConnected.
-          auth: { token },
-        });
-        socketRef.current = socket;
-
-        const register = () => {
-          socket.emit("driverConnected", driverId);
-          console.log("Driver registered", driverId, socket.id);
-        };
-
-        socket.on("connect", register);
-        socket.io.on("reconnect", register);
-
-        socket.on("disconnect", () => {
-          console.warn("Driver socket disconnected — will reconnect");
-        });
-
-        socket.on("connect_error", (err) => {
-          console.error("Driver socket error", err.message);
-        });
-
-        socket.on("pickupRequested", (bookingData) => {
-          console.log("Trip offer received", bookingData?._id);
-          if (declinedIds.current.has(String(bookingData?._id))) return;
-          setIncoming((current) => current || bookingData);
-          acceptLock.current = false;
-          setAccepting(false);
-        });
-
-        if (socket.connected) register();
-      } else {
-        if (!socketRef.current.connected) {
-          socketRef.current.connect();
-        } else {
-          socketRef.current.emit("driverConnected", driverId);
-        }
+  // A driver who leaves the map must be able to return to an active job.
+  useEffect(() => {
+    if (!token) return;
+    const controller = new AbortController();
+    axios.get(`${process.env.NEXT_PUBLIC_API_BASE_URL}/api/auth/me`, {
+      headers: { Authorization: "Bearer " + token }, signal: controller.signal, timeout: 6000,
+    }).then(({ data }) => {
+      const trip = data.driverInfo?.activeBookingId;
+      if (trip) {
+        setActiveTrip(trip);
+        setSharing(false);
       }
-    } catch (err) {
-      console.error("goOnline failed", err);
-      toast.error("Could not go online");
-      return;
+    }).catch(() => { /* Going online also checks current availability. */ });
+    return () => controller.abort();
+  }, [token]);
+  useEffect(() => {
+    if (!sharing || !token) return;
+    const socket = io(SOCKET_URL, { transports: ["websocket"], auth: { token } });
+    socketRef.current = socket;
+    let active = true;
+    let locating = false;
+
+    function stop(message) {
+      if (!active) return;
+      setIssue(message);
+      setSharing(false);
+      setOnline(false);
+      setIncoming(null);
     }
 
-    setOnline(true);
-    toast.success("You’re online");
-  }, [driverId, token]);
+    function publish() {
+      if (!active || !socket.connected || locating) return;
+      locating = true;
+      navigator.geolocation.getCurrentPosition(({ coords }) => {
+        locating = false;
+        if (!active || !socket.connected) return;
+        const { latitude, longitude } = coords;
+        socket.timeout(6000).emit("driverReady", { latitude, longitude }, (err, ready) => {
+          if (!active || !socket.connected) return;
+          if (err) return stop("Connection timed out. Please try again.");
+          if (!ready) return stop("Check your vehicle assignment and finish any active trip first.");
+          setOnline(true);
+        });
+      }, () => stop("Allow location access and try again."), {
+        enableHighAccuracy: true, maximumAge: 10000, timeout: 10000,
+      });
+    }
 
-  // Keep Redis socket mapping fresh while online
-  useEffect(() => {
-    if (!online || !driverId) return;
-    const beat = setInterval(() => {
-      const s = socketRef.current;
-      if (s?.connected) {
-        s.emit("driverConnected", driverId);
-      } else {
-        s?.connect();
-      }
-    }, 4000);
-    return () => clearInterval(beat);
-  }, [online, driverId]);
-
-  // Auto-online on driver jobs + live-driver pages
-  useEffect(() => {
-    if (!driverId || online) return;
-    const onDriverSurface =
-      pathname?.includes("/live-driver") || pathname?.includes("/driver/jobs");
-    if (!onDriverSurface) return;
-    const t = setTimeout(() => {
-      goOnline();
-    }, 300);
-    return () => clearTimeout(t);
-  }, [pathname, driverId, online, goOnline]);
+    socket.on("connect", publish);
+    socket.on("disconnect", () => { setOnline(false); setIncoming(null); });
+    socket.on("connect_error", () => stop("Unable to connect. Please try again."));
+    socket.on("pickupRequested", booking => {
+      if (!booking?._id || declinedIds.current.has(booking._id) || acceptLock.current) return;
+      setIncoming(current => current || booking);
+    });
+    const heartbeat = setInterval(publish, 15000);
+    return () => {
+      active = false;
+      clearInterval(heartbeat);
+      socket.removeAllListeners();
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, [sharing, token]);
 
   // Poll pending bookings so offers still show if socket delivery misses
   useEffect(() => {
-    if (!online || enRoute || incoming) return;
+    if (!online || incoming) return;
+    const controller = new AbortController();
 
     const pull = async () => {
       try {
         const res = await axios.get(
-          `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/booking/pending`
+          `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/booking/pending`,
+          { signal: controller.signal, timeout: 2800 }
         );
         const next = res.data?.bookings?.find(
           (b) => !declinedIds.current.has(String(b._id))
         );
-        if (next?._id) {
+        if (next?._id && !controller.signal.aborted) {
           setIncoming(next);
           acceptLock.current = false;
           setAccepting(false);
         }
       } catch (err) {
-        console.warn("Pending poll failed", err.message);
+        if (!controller.signal.aborted) console.warn("Pending poll failed", err.message);
       }
     };
 
     pull();
     const id = setInterval(pull, 3000);
-    return () => clearInterval(id);
-  }, [online, enRoute, incoming]);
-
-  /** Drive along real roads to pickup (OSRM path + smooth ticks). */
-  const startDriveToPickup = useCallback(
-    async (booking) => {
-      const destLat = Number(booking?.src?.coordinates?.[0]);
-      const destLng = Number(booking?.src?.coordinates?.[1]);
-      if (!Number.isFinite(destLat) || !Number.isFinite(destLng)) return;
-
-      // Start a short drive away so movement is visible on the map
-      let lat = destLat + 0.0055;
-      let lng = destLng + 0.0045;
-
-      let road = await fetchRoad(lat, lng, destLat, destLng);
-      if (!road?.length) {
-        road = [
-          { lat, lng },
-          { lat: destLat, lng: destLng },
-        ];
-      } else if (haversineMeters(lat, lng, road[0].lat, road[0].lng) > 40) {
-        road = [{ lat, lng }, ...road];
-      }
-
-      setEnRoute(true);
-      let pathIndex = 0;
-      const TICK_MS = 400;
-      const SPEED_MPS = 8.5;
-      const metersPerTick = SPEED_MPS * (TICK_MS / 1000);
-
-      const publish = (la, ln, heading) => {
-        socketRef.current?.emit("driverLocationUpdate", {
-          driverId,
-          latitude: la,
-          longitude: ln,
-          heading,
-        });
-      };
-
-      const firstHeading = bearingDegrees(
-        road[0].lat,
-        road[0].lng,
-        road[Math.min(1, road.length - 1)].lat,
-        road[Math.min(1, road.length - 1)].lng
-      );
-      publish(road[0].lat, road[0].lng, firstHeading);
-      lat = road[0].lat;
-      lng = road[0].lng;
-
-      if (driveTimer.current) clearInterval(driveTimer.current);
-      driveTimer.current = setInterval(() => {
-        const next = advanceAlongRoad(
-          road,
-          pathIndex,
-          lat,
-          lng,
-          metersPerTick
-        );
-        pathIndex = next.pathIndex;
-        lat = next.lat;
-        lng = next.lng;
-
-        const remaining = haversineMeters(lat, lng, destLat, destLng);
-        publish(lat, lng, next.heading);
-
-        if (next.arrived || remaining <= 28) {
-          clearInterval(driveTimer.current);
-          publish(destLat, destLng, next.heading);
-          setEnRoute(false);
-          // The driver stays booked until the trip is completed or
-          // cancelled (that frees them server-side); freeing here let a
-          // driver at a pickup be offered a second trip.
-          toast.success("Arrived at pickup");
-        }
-      }, TICK_MS);
-    },
-    [driverId]
-  );
+    return () => { controller.abort(); clearInterval(id); };
+  }, [online, incoming]);
 
   const acceptBooking = useCallback(
     async (bookingDetails) => {
@@ -402,33 +231,23 @@ const DriverDashboard = ({ driverId, token }) => {
       acceptLock.current = true;
       setAccepting(true);
 
-      const userId =
-        bookingDetails.userId?._id ||
-        bookingDetails.userId ||
-        bookingDetails.user?._id;
-
       try {
         await axios.post(
           `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/booking/accept`,
-          {
-            bookingId: bookingDetails._id,
-            driverId,
-          }
+          { bookingId: bookingDetails._id },
+          { timeout: 15000 }
         );
-
-        socketRef.current?.emit("acceptBooking", {
-          driverId,
-          bookingId: bookingDetails._id,
-          userId: userId?.toString?.() || userId,
-        });
 
         toast.success("Trip accepted");
         setIncoming(null);
         setAccepting(false);
         acceptLock.current = false;
 
-        // Always simulate road movement so customer tracking works in this demo
-        await startDriveToPickup(bookingDetails);
+        setOnline(false);
+        setSharing(false);
+        router.push(bookingDetails.isScheduled
+          ? "/driver/scheduled-bookings"
+          : "/driver/map/" + bookingDetails._id);
       } catch (error) {
         console.error("Accept failed:", error);
         toast.error(
@@ -439,7 +258,7 @@ const DriverDashboard = ({ driverId, token }) => {
         setIncoming(null);
       }
     },
-    [driverId, startDriveToPickup]
+    [router]
   );
 
   const rejectBooking = useCallback(
@@ -480,48 +299,36 @@ const DriverDashboard = ({ driverId, token }) => {
     return () => clearTimeout(t);
   }, [incoming, secondsLeft, accepting, rejectBooking]);
 
-  useEffect(() => {
-    return () => {
-      if (driveTimer.current) clearInterval(driveTimer.current);
-      socketRef.current?.disconnect();
-    };
-  }, []);
+  function toggleSharing() {
+    if (!navigator.geolocation) return setIssue("This device cannot provide a location.");
+    if (!token) return setIssue("Please log in again.");
+    setIssue("");
+    setOnline(false);
+    setIncoming(null);
+    setSharing(!sharing);
+  }
 
   return (
     <div className="sg-driver-home">
-      {!online ? (
-        <div className="sg-driver-home__gate">
-          <div className="sg-driver-home__card">
-            <p className="sg-driver-home__eyebrow">ShipGoods Driver</p>
-            <h1>Go online for trips</h1>
-            <p>
-              Trip offers appear as a request card with fare and route. You have{" "}
-              {OFFER_SEC} seconds to accept — or it accepts automatically.
-            </p>
-            <button
-              type="button"
-              className="sg-driver-home__go"
-              onClick={goOnline}
-            >
-              Go online
+      <div className="sg-driver-home__gate">
+        <div className="sg-driver-home__card">
+          <p className="sg-driver-home__eyebrow">ShipGoods Driver</p>
+          {activeTrip ? <>
+            <h1>Trip in progress</h1>
+            <button type="button" className="sg-driver-home__go" onClick={() => router.push("/driver/map/" + activeTrip)}>
+              Resume trip
             </button>
-            <p className="sg-driver-home__id">ID {driverId}</p>
-          </div>
+          </> : <>
+          <h1 role="status">{online ? "You’re online" : sharing ? "Connecting…" : "Ready for trips?"}</h1>
+          <p>{online ? "Sharing your location and listening for nearby pickups."
+            : "Go online to share your location and receive nearby trip offers."}</p>
+          {issue && <p role="alert" className="text-red-700">{issue}</p>}
+          <button type="button" className="sg-driver-home__go" onClick={toggleSharing}>
+            {sharing ? "Go offline" : "Go online"}
+          </button>
+          </>}
         </div>
-      ) : (
-        <div className="sg-driver-home__idle">
-          <div
-            className={`sg-driver-home__pulse ${enRoute ? "sg-driver-home__pulse--busy" : ""}`}
-          />
-          <h2>{enRoute ? "En route to pickup" : "Online"}</h2>
-          <p>
-            {enRoute
-              ? "Sharing live location with the customer."
-              : "Listening for nearby trip offers."}
-          </p>
-          <p className="sg-driver-home__id">ID {driverId}</p>
-        </div>
-      )}
+      </div>
 
       {incoming && (
         <TripOfferCard

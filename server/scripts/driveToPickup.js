@@ -151,7 +151,7 @@ async function main() {
   const loginRes = await fetch(`${API}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: user.email, password: process.env.defaultPass || "123456789" }),
+    body: JSON.stringify({ phone: user.phone, password: process.env.defaultPass || "123456789" }),
   });
   const loginData = await loginRes.json().catch(() => ({}));
   if (!loginRes.ok || !loginData.token) {

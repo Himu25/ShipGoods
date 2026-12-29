@@ -187,7 +187,7 @@ async function main() {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      email: user.email,
+      phone: user.phone,
       password: process.env.defaultPass || "123456789",
     }),
   });

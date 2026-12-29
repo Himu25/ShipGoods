@@ -8,6 +8,8 @@ const bookingSchema = new mongoose.Schema(
     duration: {
       type: Number,
     },
+    offerExpiresAt: Date,
+    startedAt: Date,
     arrivedTime: {
       type: Date,
     },
@@ -67,6 +69,7 @@ const bookingSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Driver",
     },
+    vehicleType: String,
     vehicleId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Vehicle",
@@ -97,6 +100,8 @@ const bookingSchema = new mongoose.Schema(
     timestamps: true,
   }
 );
+
+bookingSchema.index({ status: 1, vehicleType: 1, createdAt: -1 });
 
 const Booking = mongoose.model("Booking", bookingSchema);
 export default Booking;

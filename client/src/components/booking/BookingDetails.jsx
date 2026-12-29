@@ -1,20 +1,26 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import axios from "axios";
+import Link from "next/link";
 import dynamic from "next/dynamic";
-import { Steps, Button, Result, Modal, Tag } from "antd";
+import { Button, Result, Modal } from "antd";
 import { useRouter } from "next/navigation";
 import { useSocket } from "@/context/SocketContext";
 import { useStripe, useElements, CardElement } from "@stripe/react-stripe-js";
 import RatingComponent from "./RateBookings";
-import { ClockCircleOutlined, ThunderboltFilled } from "@ant-design/icons";
+import { ClockCircleOutlined } from "@ant-design/icons";
 import moment from "moment";
 import Cookies from "js-cookie";
+import RouteStops from "../delivery/RouteStops";
+import { VehicleArt, vehicles } from "../delivery/Vehicle";
+import { FiChevronLeft } from "react-icons/fi";
+import s from "./Tracking.module.css";
 
 const DriverTracking = dynamic(() => import("./DriverTracking"), {
   ssr: false,
   loading: () => (
-    <div className="flex h-64 items-center justify-center text-slate-500">
+    <div className="flex h-full items-center justify-center text-slate-500">
       Loading map…
     </div>
   ),
@@ -22,6 +28,7 @@ const DriverTracking = dynamic(() => import("./DriverTracking"), {
 
 const STATUS_LABEL = {
   pending: "Finding your driver",
+  expired: "Request expired",
   accepted: "Driver on the way",
   arrived: "Driver has arrived",
   collected: "Goods in transit",
@@ -29,128 +36,64 @@ const STATUS_LABEL = {
   cancelled: "Cancelled",
 };
 
-const STATUS_COLOR = {
-  pending: "gold",
-  accepted: "blue",
-  arrived: "cyan",
-  collected: "purple",
-  completed: "green",
-  cancelled: "red",
-};
+const stages = [
+  ["pending", "Sent"], ["accepted", "Accepted"], ["arrived", "Arrived"],
+  ["collected", "Picked up"], ["completed", "Delivered"],
+];
+
+function Progress({ status }) {
+  const current = stages.findIndex(([key]) => key === status);
+  if (current < 0) return null;
+  return (
+    <ol className={s.progress} aria-label="Delivery progress">
+      {stages.map(([key, label], index) => (
+        <li key={key} aria-current={index === current ? "step" : undefined} data-done={index <= current}>
+          <span aria-hidden="true" />{label}
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 const Stat = ({ label, value, accent }) => (
-  <div className="rounded-xl bg-slate-50 px-3 py-2">
-    <p className="m-0 text-[11px] font-medium uppercase tracking-wide text-slate-400">{label}</p>
-    <p className={`m-0 mt-0.5 text-sm font-bold ${accent ? "text-blue-600" : "text-slate-900"}`}>
-      {value}
-    </p>
-  </div>
-);
-
-const Place = ({ dot, label, text }) => (
-  <div className="relative pb-3 last:pb-0">
-    <span className={`absolute -left-6 top-1.5 h-[11px] w-[11px] rounded-full ring-4 ring-white ${dot}`} />
-    <p className="m-0 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{label}</p>
-    <p className="m-0 mt-0.5 text-sm leading-snug text-slate-700">{text}</p>
+  <div>
+    <dt>{label}</dt>
+    <dd className={accent ? "text-blue-700" : "text-slate-900"}>{value}</dd>
   </div>
 );
 
 const DriverCard = ({ driver, vehicle }) => {
-  const isBot = driver.demo === "bot";
-  const vehicleText = [vehicle?.model, vehicle?.type && vehicle.type[0].toUpperCase() + vehicle.type.slice(1)]
-    .filter(Boolean)
-    .join(" · ");
-
   return (
-    <div
-      className={`rounded-2xl p-5 shadow-sm border ${
-        isBot
-          ? "border-violet-200 bg-gradient-to-br from-violet-50 via-white to-indigo-50"
-          : "border-slate-100 bg-white"
-      }`}
-    >
-      <h2 className="m-0 mb-4 text-base font-semibold text-slate-900">Your driver</h2>
-
-      <div className="flex items-center gap-3">
-        <div
-          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-lg font-bold text-white ${
-            isBot ? "bg-gradient-to-br from-violet-500 to-indigo-600 shadow-md shadow-violet-200" : "bg-blue-600"
-          }`}
-        >
-          {isBot ? <ThunderboltFilled /> : driver.name?.charAt(0)}
+    <section className={s.card} aria-label="Your driver">
+      <div className={s.driver}>
+        <span className={s.avatar} aria-hidden="true">{driver.name?.charAt(0)}</span>
+        <div>
+          <h2>{driver.name}</h2>
+          <p>{vehicle?.model || "Your driver"}</p>
         </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="truncate text-base font-semibold text-slate-900">{driver.name}</span>
-            {isBot && (
-              <span className="rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
-                ShipGoods pilot
-              </span>
-            )}
-          </div>
-          {vehicleText && <p className="m-0 mt-0.5 text-sm text-slate-500">{vehicleText}</p>}
-        </div>
-        {vehicle?.numberPlate && (
-          <span className="shrink-0 rounded-md border-2 border-slate-800 bg-amber-300 px-2 py-0.5 font-mono text-xs font-bold tracking-wider text-slate-900">
-            {vehicle.numberPlate}
-          </span>
-        )}
+        {vehicle?.numberPlate && <strong>{vehicle.numberPlate}</strong>}
       </div>
-
-      <div className="mt-4 flex items-center justify-between rounded-xl bg-white/70 border border-slate-100 px-3 py-2 text-xs">
-        <span className="text-slate-400">License</span>
-        <span className="font-mono font-medium text-slate-700">{driver.licenseNumber}</span>
-      </div>
-
-      {isBot && (
-        <div className="mt-3 flex gap-3 rounded-xl bg-violet-600/5 border border-violet-100 px-3 py-3">
-          <ThunderboltFilled className="mt-0.5 text-violet-500" />
-          <div>
-            <p className="m-0 text-sm font-semibold text-violet-900">Live showcase drive</p>
-            <p className="m-0 mt-1 text-xs leading-relaxed text-violet-800/80">
-              {driver.name?.split(" ")[0]} took your pickup instantly and is driving the real road
-              route on the map. A few minutes before arriving, ShipGoods calls you on your phone
-              and here in the app.
-            </p>
-          </div>
-        </div>
-      )}
-    </div>
+      {driver.licenseNumber && <div className={s.license}><span>License</span><span>{driver.licenseNumber}</span></div>}
+    </section>
   );
 };
 
 const BookingPage = ({ booking }) => {
-  const [currentStep, setCurrentStep] = useState(0);
   const [currentBooking, setCurrentBooking] = useState(booking);
   const [isPaymentModalVisible, setPaymentModalVisible] = useState(false);
   const [loading, setLoading] = useState(false);
   const [isPaymentCompleted, setPaymentCompleted] = useState(booking.paymentId);
+  const [cancelling, setCancelling] = useState(false);
+  const [requestError, setRequestError] = useState("");
+  const bookingUrl = process.env.NEXT_PUBLIC_API_BASE_URL + "/api/booking/" + booking._id;
   const stripe = useStripe();
   const elements = useElements();
   const router = useRouter();
   const socket = useSocket();
 
-  // "Cancelled" isn't a step on the way to delivery: it only replaces the
-  // tail of the timeline when the booking was actually cancelled.
+  const awaitingStart = currentBooking.isScheduled && !currentBooking.startedAt && currentBooking.status === "accepted";
+  const expired = currentBooking.status === "expired";
   const isCancelled = currentBooking.status === "cancelled";
-  const steps = [
-    { title: "Pending", description: "Looking for a driver" },
-    { title: "Accepted", description: "Driver is on the way" },
-    { title: "Arrived", description: "Driver is at pickup" },
-    { title: "Collected", description: "Goods are in transit" },
-    isCancelled
-      ? { title: "Cancelled", description: "This booking was cancelled" }
-      : { title: "Completed", description: "Delivered" },
-  ];
-
-  useEffect(() => {
-    const initialStep = steps.findIndex(
-      (step) => step.title.toLowerCase() === currentBooking.status.toLowerCase()
-    );
-    setCurrentStep(initialStep !== -1 ? initialStep : 0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentBooking.status]);
-
   useEffect(() => {
     if (!socket) return;
 
@@ -161,6 +104,7 @@ const BookingPage = ({ booking }) => {
         setCurrentBooking((prevBooking) => ({
           ...prevBooking,
           status: data.newStatus,
+          startedAt: data.startedAt || prevBooking.startedAt,
         }));
       }
     };
@@ -171,6 +115,43 @@ const BookingPage = ({ booking }) => {
       socket.off("statusUpdated", handleStatusUpdate);
     };
   }, [booking._id, socket]);
+
+  // Acceptance can happen between the create response and mounting this
+  // screen, or during a socket reconnect. Reconcile with the saved booking.
+  useEffect(() => {
+    if (currentBooking.status !== "pending") return;
+    const controller = new AbortController();
+    async function sync() {
+      try {
+        const { data } = await axios.get(bookingUrl, { signal: controller.signal, timeout: 6000 });
+        if (data.booking.status !== "pending") setCurrentBooking(data.booking);
+        else setRequestError("");
+      } catch {
+        if (!controller.signal.aborted) setRequestError("Couldn’t refresh the booking. Retrying…");
+      }
+    }
+    const accepted = ({ bookingId }) => { if (bookingId === booking._id) sync(); };
+    socket?.on("bookingAccepted", accepted);
+    sync();
+    const interval = setInterval(sync, 8000);
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+      socket?.off("bookingAccepted", accepted);
+    };
+  }, [currentBooking.status, bookingUrl, booking._id, socket]);
+
+  async function cancelPickup() {
+    setCancelling(true);
+    try {
+      const { data } = await axios.put(bookingUrl + "/cancel", {}, { timeout: 10000 });
+      setCurrentBooking(data.booking);
+    } catch (err) {
+      setRequestError(err.response?.data?.message || "Couldn’t cancel. Please try again.");
+    } finally {
+      setCancelling(false);
+    }
+  }
 
   const handlePayment = async () => {
     if (!stripe || !elements) {
@@ -230,12 +211,12 @@ const BookingPage = ({ booking }) => {
   };
 
   const renderResult = () => {
-    if (currentBooking.isScheduled && currentBooking.status === "accepted") {
+    if (awaitingStart) {
       return (
         <Result
-          className="mt-10"
+          className={s.result}
           status="info"
-          title="Booking is not started yet!"
+          title="Scheduled pickup confirmed"
           subTitle={`Scheduled to start on ${moment(
             currentBooking.scheduledTime
           ).format("MMMM Do YYYY, h:mm a")}`}
@@ -253,12 +234,12 @@ const BookingPage = ({ booking }) => {
       );
     }
 
-    if (currentBooking.status === "cancelled") {
+    if (expired || isCancelled) {
       return (
         <Result
-          className="mt-10"
+          className={s.result}
           status="info"
-          title="Oh no, the booking has been cancelled!"
+          title={expired ? "No driver accepted in time" : "Booking cancelled"}
           extra={
             <Button onClick={() => router.push("/")} key="buy">
               Book Again
@@ -272,7 +253,7 @@ const BookingPage = ({ booking }) => {
       return (
         <Result
           status="success"
-          className="mt-10"
+          className={s.result}
           title="Your goods have been delivered successfully!"
           subTitle="Thank you for using our service. We hope to serve you again!"
           extra={[
@@ -288,6 +269,7 @@ const BookingPage = ({ booking }) => {
               Book Again
             </Button>,
             <RatingComponent
+              key="rating"
               bookingId={booking._id}
               initialRating={booking?.rating}
             />,
@@ -299,67 +281,57 @@ const BookingPage = ({ booking }) => {
     return null;
   };
 
+  const result = renderResult();
+  const vehicleType = currentBooking.vehicleType || currentBooking.vehicleId?.type;
   return (
-    <div className="flex flex-col lg:flex-row min-h-screen">
-      <div className="lg:w-1/3 bg-slate-50 p-4 sm:p-6 mb-6 lg:mb-0 border-r border-slate-200 space-y-4">
-        <div className="rounded-2xl bg-white p-5 shadow-sm border border-slate-100">
-          <div className="flex items-center justify-between gap-3 mb-4">
-            <div>
-              <p className="m-0 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Booking status
-              </p>
-              <h1 className="m-0 mt-1 text-xl font-bold text-slate-900">
-                {STATUS_LABEL[currentBooking.status] || currentBooking.status}
-              </h1>
-            </div>
-            <Tag
-              color={STATUS_COLOR[currentBooking.status] || "default"}
-              className="m-0 rounded-full px-3 py-0.5 text-xs font-semibold capitalize"
-            >
-              {currentBooking.status}
-            </Tag>
+    <div className={s.page}>
+      <div className={result ? s.outcome : s.map}>
+        {result || <DriverTracking booking={currentBooking} />}
+      </div>
+      <div className={s.details}>
+        <section className={s.card}>
+          <div className={s.header}>
+            <h1 aria-live="polite">
+              {awaitingStart ? "Scheduled pickup confirmed" : STATUS_LABEL[currentBooking.status] || currentBooking.status}
+            </h1>
+            <span title="Booking ID">#{String(currentBooking._id).slice(-8).toUpperCase()}</span>
           </div>
-
-          <Steps
-            direction="vertical"
-            size="small"
-            current={currentStep}
-            status={isCancelled ? "error" : undefined}
-            items={steps}
-          />
-        </div>
-
-        <div className="rounded-2xl bg-white p-5 shadow-sm border border-slate-100">
-          <h2 className="m-0 mb-4 text-base font-semibold text-slate-900">Trip details</h2>
-
-          <div className="grid grid-cols-3 gap-2 mb-4">
-            <Stat label="Distance" value={`${currentBooking.distance} km`} />
-            {/* Duration is stored in seconds (NearByCard sends totalTime * 60). */}
-            <Stat label="Duration" value={`${Math.round(Number(currentBooking.duration) / 60)} min`} />
-            <Stat label="Price" value={`₹${Math.round(Number(currentBooking.price))}`} accent />
-          </div>
-
-          <div className="relative pl-6">
-            <span className="absolute left-[5px] top-2 bottom-2 w-px bg-slate-200" />
-            <Place dot="bg-emerald-500" label="Pickup" text={currentBooking.srcText} />
-            <Place dot="bg-rose-500" label="Drop" text={currentBooking.destnText} />
-          </div>
-
-          <p className="m-0 mt-3 text-[11px] text-slate-400">
-            Booking ID{" "}
-            <span className="font-mono text-slate-500">
-              #{String(currentBooking._id).slice(-8).toUpperCase()}
-            </span>
-          </p>
-        </div>
+          <Progress status={currentBooking.status} />
+          {currentBooking.status === "pending" && (
+            <>
+              {requestError && <p role="alert" className="mt-3 text-sm text-red-700">{requestError}</p>}
+              <div className={s.actions}>
+                <Link href="/user/bookings"><FiChevronLeft aria-hidden="true" /> My bookings</Link>
+                <Button danger loading={cancelling} onClick={cancelPickup}>Cancel request</Button>
+              </div>
+            </>
+          )}
+        </section>
 
         {currentBooking.driverId && (
           <DriverCard driver={currentBooking.driverId} vehicle={currentBooking.vehicleId} />
         )}
-      </div>
+        <section className={s.card}>
+          <div className={s.header}>
+            <h2>Trip details</h2>
+            {vehicles[vehicleType] && (
+              <div className={s.vehicle}>
+                <svg aria-hidden="true" viewBox="0 0 88 46"><VehicleArt type={vehicleType} /></svg>
+                {vehicles[vehicleType]}
+              </div>
+            )}
+          </div>
+          <dl className={s.stats}>
+            <Stat label="Distance" value={currentBooking.distance ? Number(currentBooking.distance) + " km" : "—"} />
+            <Stat label="Duration" value={currentBooking.duration ? Math.max(1, Math.round(Number(currentBooking.duration) / 60)) + " min" : "—"} />
+            <Stat label="Fare" value={`₹${Number(currentBooking.price).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} accent />
+          </dl>
 
-      <div className="lg:w-2/3 bg-white rounded-lg overflow-hidden h-[calc(100vh-var(--nav-height))] lg:sticky lg:top-[var(--nav-height)]">
-        {renderResult() || <DriverTracking booking={currentBooking} />}
+          {currentBooking.isScheduled && (
+            <p className="mb-4 text-sm text-slate-600">Scheduled for {moment(currentBooking.scheduledTime).format("D MMM YYYY, h:mm a")}</p>
+          )}
+          <RouteStops pickup={currentBooking.srcText} dropoff={currentBooking.destnText} />
+        </section>
       </div>
 
       <Modal

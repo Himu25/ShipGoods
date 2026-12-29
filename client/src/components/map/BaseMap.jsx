@@ -110,7 +110,13 @@ function fitView(map, points, { padding, maxZoom, singleZoom, animate }) {
   if (points.length === 1) {
     map.setView(points[0], singleZoom, { animate });
   } else {
-    map.fitBounds(L.latLngBounds(points), { padding: [padding, padding], maxZoom, animate });
+    // Tall pin tips sit on the coordinate. Leave more space above the
+    // route than below, especially on the compact booking preview.
+    const top = Math.min(padding, map.getSize().y * 0.45);
+    map.fitBounds(L.latLngBounds(points), {
+      paddingTopLeft: [padding, top], paddingBottomRight: [padding, Math.max(24, top - 28)],
+      maxZoom, animate,
+    });
   }
 }
 
@@ -120,7 +126,7 @@ function fitView(map, points, { padding, maxZoom, singleZoom, animate }) {
  * first fit is instant, later ones animate. After the user drags the
  * map, a re-centre button brings the fitted view back.
  */
-function ViewFitter({ points, fitKey, padding, maxZoom, singleZoom }) {
+function ViewFitter({ points, fitKey, padding, maxZoom, singleZoom, animateFit }) {
   const map = useMap();
   const pointsRef = useRef(points);
   pointsRef.current = points;
@@ -131,7 +137,7 @@ function ViewFitter({ points, fitKey, padding, maxZoom, singleZoom }) {
 
   useEffect(() => {
     if (!fitKey || !pointsRef.current?.length) return;
-    fitView(map, pointsRef.current, { ...options, animate: fittedOnce.current });
+    fitView(map, pointsRef.current, { ...options, animate: animateFit && fittedOnce.current });
     fittedOnce.current = true;
     setMoved(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -139,9 +145,17 @@ function ViewFitter({ points, fitKey, padding, maxZoom, singleZoom }) {
 
   useEffect(() => {
     const onDrag = () => setMoved(true);
+    const onResize = () => {
+      if (fitKey && !moved) fitView(map, pointsRef.current, { ...options, animate: false });
+    };
     map.on("dragstart", onDrag);
-    return () => map.off("dragstart", onDrag);
-  }, [map]);
+    map.on("resize", onResize);
+    return () => {
+      map.off("dragstart", onDrag);
+      map.off("resize", onResize);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, moved, fitKey, padding, maxZoom, singleZoom]);
 
   useEffect(() => {
     if (buttonRef.current) L.DomEvent.disableClickPropagation(buttonRef.current);
@@ -151,6 +165,7 @@ function ViewFitter({ points, fitKey, padding, maxZoom, singleZoom }) {
     <button
       ref={buttonRef}
       type="button"
+      tabIndex={moved ? 0 : -1}
       aria-label="Re-centre map"
       title="Re-centre"
       className={`sg-map-fab${moved ? "" : " is-hidden"}`}
@@ -180,6 +195,7 @@ export default function BaseMap({
   children,
   fitPoints,
   fitKey,
+  animateFit = true,
   fitPadding = 72,
   fitMaxZoom = 16,
   singleZoom = 15,
@@ -200,6 +216,7 @@ export default function BaseMap({
       <ViewFitter
         points={fitPoints}
         fitKey={fitKey}
+        animateFit={animateFit}
         padding={fitPadding}
         maxZoom={fitMaxZoom}
         singleZoom={singleZoom}

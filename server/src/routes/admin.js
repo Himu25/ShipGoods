@@ -4,6 +4,7 @@ import Vehicle from "../models/Vehicle.js";
 import { body, validationResult } from "express-validator";
 import Driver from "../models/Driver.js";
 import User from "../models/User.js";
+import { optionalEmail, loginPhone } from "../services/accountContact.js";
 import Booking from "../models/Booking.js";
 const router = express.Router();
 
@@ -80,11 +81,13 @@ router.post(
   authenticateToken,
   authorizeRole("admin"),
   async (req, res) => {
-    const { name, email, licenseNumber } = req.body;
-    if (!name || !licenseNumber || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || ""))) {
-      return res
-        .status(400)
-        .json({ message: "name, a valid email and licenseNumber are required" });
+    const { name, licenseNumber } = req.body;
+    const phone = loginPhone(req.body.phone);
+    const email = optionalEmail(req.body.email);
+    if (!name || !licenseNumber || !phone || email === null) {
+      return res.status(400).json({
+        message: "Enter a name, license number and valid phone number. Email is optional and must be valid if supplied.",
+      });
     }
     if (!process.env.defaultPass) {
       return res.status(500).json({ message: "defaultPass is not configured" });
@@ -93,13 +96,6 @@ router.post(
     let driver;
     try {
       const adminId = req.user.id;
-
-      const existingUser = await User.findOne({ email: String(email).toLowerCase() });
-      if (existingUser) {
-        return res
-          .status(400)
-          .json({ message: "Driver with this email already exists" });
-      }
 
       driver = new Driver({
         name,
@@ -111,6 +107,8 @@ router.post(
       const user = new User({
         name,
         email,
+        phone,
+        phoneLogin: true,
         password: process.env.defaultPass,
         role: "driver",
         driverId: driver._id,
@@ -122,6 +120,9 @@ router.post(
     } catch (error) {
       // Don't leave a Driver without its login account.
       if (driver?._id) await Driver.deleteOne({ _id: driver._id }).catch(() => {});
+      if (error.code === 11000) {
+        return res.status(409).json({ message: "Phone number or email already in use." });
+      }
       console.error("Add driver error:", error.message);
       res.status(500).json({ message: "Error adding driver" });
     }

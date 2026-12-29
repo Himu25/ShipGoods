@@ -9,6 +9,7 @@ export default async function Page({ params }) {
   const fetchBookingDetails = async (token) => {
     const res = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}/api/booking/${bookingId}`, {
       method: "GET",
+      cache: "no-store",
       headers: {
         Authorization: `Bearer ${token}`,
       },

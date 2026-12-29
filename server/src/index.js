@@ -4,6 +4,7 @@
 import "dotenv/config";
 import express from "express";
 import mongoose from "mongoose";
+import { ensureLoginIndexes } from "./models/User.js";
 import cors from "cors";
 import http from "http";
 import authRoutes from "./routes/auth.js";
@@ -80,6 +81,7 @@ app.use((err, req, res, next) => {
 const startServer = async () => {
   try {
     await mongoose.connect(process.env.MONGO_URI);
+    await ensureLoginIndexes();
     console.log("MongoDB connected successfully");
   } catch (error) {
     console.error("MongoDB connection error:", error.message);

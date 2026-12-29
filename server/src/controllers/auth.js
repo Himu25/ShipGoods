@@ -2,8 +2,17 @@ import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import User from "../models/User.js";
 import Driver from "../models/Driver.js";
+import { optionalEmail, loginPhone } from "../services/accountContact.js";
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function duplicateLogin(res, error) {
+  if (error.keyPattern?.email) {
+    return res.status(409).json({ field: "email", message: "Email in use. Change it or leave it blank." });
+  }
+  if (error.keyPattern?.phone) {
+    return res.status(409).json({ field: "phone", message: "Phone number already registered." });
+  }
+  return res.status(409).json({ message: "Phone number or email already in use." });
+}
 
 function toUserResponse(user) {
   const response = {
@@ -25,49 +34,57 @@ function canAccessUser(req, id) {
 }
 
 export const signup = async (req, res) => {
-  const { name, email, password, phone } = req.body;
+  const { name, password } = req.body;
+  const phone = loginPhone(req.body.phone);
+  const email = optionalEmail(req.body.email);
 
-  if (!name || !EMAIL_RE.test(String(email || "")) || String(password || "").length < 6) {
-    return res.status(400).json({
-      message: "Name, a valid email and a password of at least 6 characters are required",
-    });
+  if (typeof name !== "string" || !name.trim()) {
+    return res.status(400).json({ field: "name", message: "Enter your full name." });
+  }
+  if (!phone) {
+    return res.status(400).json({ field: "phone", message: "Enter a valid phone number." });
+  }
+  if (email === null) {
+    return res.status(400).json({ field: "email", message: "Enter a valid email or leave it blank." });
+  }
+  if (typeof password !== "string" || password.length < 6) {
+    return res.status(400).json({ field: "password", message: "Use at least 6 characters." });
   }
 
   try {
-    const userExists = await User.findOne({ email: String(email).toLowerCase() });
-    if (userExists) {
-      return res.status(400).json({ message: "User already exists" });
-    }
     // Public signup always creates a customer. Drivers are created by an
     // admin (/admin/add-drivers); admins are seeded.
-    const user = new User({ name, email, password, role: "user", phone });
-    await user.save();
+    await User.create({ name, email, password, role: "user", phone, phoneLogin: true });
 
     res.status(201).json({
       message: "User created successfully",
     });
   } catch (error) {
+    if (error.code === 11000) return duplicateLogin(res, error);
     console.error("Signup error:", error.message);
     res.status(500).json({ message: "Server error" });
   }
 };
 
 export const login = async (req, res) => {
-  const { email, password } = req.body;
-  if (!email || !password) {
-    return res.status(400).json({ message: "Email and password are required" });
+  const { password } = req.body;
+  const phone = loginPhone(req.body.phone);
+  if (!phone) {
+    return res.status(400).json({ field: "phone", message: "Enter a valid phone number." });
+  }
+  if (typeof password !== "string" || !password) {
+    return res.status(400).json({ field: "password", message: "Enter your password." });
   }
 
   try {
-    const user = await User.findOne({ email: String(email).toLowerCase() });
+    const user = await User.findOne({ phone, phoneLogin: true });
     if (!user || !(await user.matchPassword(password))) {
-      return res.status(401).json({ message: "Invalid email or password" });
+      return res.status(401).json({ message: "Incorrect phone number or password." });
     }
 
     const token = jwt.sign(
       {
         id: user._id,
-        email: user.email,
         role: user.role,
         ...(user.driverId ? { driverId: user.driverId } : {}),
       },
@@ -126,7 +143,9 @@ export const getUserById = async (req, res) => {
 
 export const updateUser = async (req, res) => {
   const { id } = req.params;
-  const { name, email, password, role, licenseNumber, phone } = req.body;
+  const { name, password, role, licenseNumber } = req.body;
+  const email = optionalEmail(req.body.email);
+  const phone = loginPhone(req.body.phone);
   if (!mongoose.isValidObjectId(id)) {
     return res.status(400).json({ message: "Invalid user id" });
   }
@@ -136,10 +155,13 @@ export const updateUser = async (req, res) => {
   if (role && req.user.role !== "admin") {
     return res.status(403).json({ message: "Only an admin can change roles" });
   }
-  if (email && !EMAIL_RE.test(String(email))) {
+  if (email === null) {
     return res.status(400).json({ message: "Invalid email" });
   }
-  if (password && String(password).length < 6) {
+  if (req.body.phone != null && !phone) {
+    return res.status(400).json({ message: "Enter a valid phone number." });
+  }
+  if (password && (typeof password !== "string" || password.length < 6)) {
     return res.status(400).json({ message: "Password must be at least 6 characters" });
   }
 
@@ -149,15 +171,13 @@ export const updateUser = async (req, res) => {
       return res.status(404).json({ message: "User not found" });
     }
 
-    if (email && String(email).toLowerCase() !== user.email) {
-      if (await User.exists({ email: String(email).toLowerCase() })) {
-        return res.status(400).json({ message: "Email already in use" });
-      }
-      user.email = email;
+    if (email) user.email = email;
+    if (phone) {
+      user.phone = phone;
+      user.phoneLogin = true;
     }
     user.name = name || user.name;
     user.role = role || user.role;
-    user.phone = phone || user.phone;
     // Plain text here; the pre("save") hook hashes it exactly once.
     if (password) user.password = password;
 
@@ -173,6 +193,7 @@ export const updateUser = async (req, res) => {
     await user.save();
     res.status(200).json(toUserResponse(user));
   } catch (error) {
+    if (error.code === 11000) return duplicateLogin(res, error);
     console.error("updateUser error:", error.message);
     res.status(500).json({ message: "Server error" });
   }

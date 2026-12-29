@@ -9,8 +9,9 @@ const userSchema = new mongoose.Schema({
   },
   email: {
     type: String,
-    required: true,
-    unique: true,
+    required: function () {
+      return !this.phoneLogin;
+    },
     lowercase: true,
     trim: true,
   },
@@ -19,7 +20,12 @@ const userSchema = new mongoose.Schema({
   phone: {
     type: String,
     trim: true,
+    required: function () {
+      return this.phoneLogin;
+    },
   },
+  // Old pickup contacts and voice-test fixtures are not login credentials.
+  phoneLogin: { type: Boolean, default: false },
   password: {
     type: String,
     required: true,
@@ -39,6 +45,17 @@ const userSchema = new mongoose.Schema({
   },
 });
 
+userSchema.index({ email: 1 }, {
+  name: "unique_login_email",
+  unique: true,
+  partialFilterExpression: { email: { $type: "string" } },
+});
+userSchema.index({ phone: 1 }, {
+  name: "unique_login_phone",
+  unique: true,
+  partialFilterExpression: { phoneLogin: true },
+});
+
 userSchema.pre("save", async function (next) {
   if (!this.isModified("password")) {
     return next();
@@ -54,4 +71,21 @@ userSchema.methods.matchPassword = async function (enteredPassword) {
 };
 
 const User = mongoose.model("User", userSchema);
+
+// Build the replacement first so email uniqueness is enforced throughout
+// the upgrade. Only remove the original single-field, non-partial index.
+export async function ensureLoginIndexes() {
+  await User.init();
+  const indexes = await User.listIndexes();
+  const legacy = indexes.find(index => index.name === "email_1");
+  if (legacy?.unique && legacy.key.email === 1 && !legacy.partialFilterExpression &&
+      indexes.some(index => index.name === "unique_login_email" && index.unique)) {
+    try {
+      await User.collection.dropIndex(legacy.name);
+    } catch (error) {
+      if (error.codeName !== "IndexNotFound") throw error; // Another API replica migrated it.
+    }
+  }
+}
+
 export default User;

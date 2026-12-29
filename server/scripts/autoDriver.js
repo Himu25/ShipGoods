@@ -146,13 +146,13 @@ async function loginAsDriver(driverId) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      email: user.email,
+      phone: user.phone,
       password: process.env.defaultPass || "123456789",
     }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.token) {
-    throw new Error(`Login failed for ${user.email}: ${data.message || res.status}`);
+    throw new Error(`Login failed for driver ${driverId}: ${data.message || res.status}`);
   }
   return data.token;
 }

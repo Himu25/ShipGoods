@@ -1,14 +1,5 @@
 import L from "leaflet";
 
-/*
- * Marker art for every ShipGoods map. Everything is inline SVG inside a
- * Leaflet divIcon, so markers stay crisp at any zoom and need no image
- * assets. "3D" comes from shading, not WebGL: cylindrical gradients on
- * the bodies, glass and gloss highlights, and a drop shadow cast by a
- * fixed light source (the wrapper casts it, so it doesn't spin with the
- * vehicle). Styling lives in components/map/map.css.
- */
-
 function divIcon(html, size, anchor, className = "sg-marker") {
   return L.divIcon({
     className,
@@ -36,48 +27,16 @@ const glass = (id) => `
 
 // ── Location pins ──────────────────────────────────────────────────────
 
-const PIN_PATH =
-  "M22 2C11.5 2 3 10.3 3 20.6c0 13.4 15.6 29.3 17.6 31.3a2 2 0 0 0 2.8 0C25.4 49.9 41 34 41 20.6 41 10.3 32.5 2 22 2z";
-
-function pinIcon(kind, [light, base, dark], label) {
-  const id = `sg-pin-${kind}`;
-  const svg = `
-    <svg width="44" height="58" viewBox="0 0 44 58" xmlns="http://www.w3.org/2000/svg">
-      <defs>
-        <linearGradient id="${id}-body" x1="0.15" y1="0" x2="0.85" y2="1">
-          <stop offset="0" stop-color="${light}"/>
-          <stop offset="0.55" stop-color="${base}"/>
-          <stop offset="1" stop-color="${dark}"/>
-        </linearGradient>
-        <radialGradient id="${id}-gloss" cx="0.34" cy="0.22" r="0.55">
-          <stop offset="0" stop-color="#fff" stop-opacity="0.6"/>
-          <stop offset="1" stop-color="#fff" stop-opacity="0"/>
-        </radialGradient>
-        <linearGradient id="${id}-disk" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stop-color="#ffffff"/>
-          <stop offset="1" stop-color="#e2e8f0"/>
-        </linearGradient>
-      </defs>
-      <path d="${PIN_PATH}" fill="url(#${id}-body)"/>
-      <path d="${PIN_PATH}" fill="url(#${id}-gloss)"/>
-      <path d="${PIN_PATH}" fill="none" stroke="${dark}" stroke-opacity="0.55" stroke-width="1"/>
-      <circle cx="22" cy="21.6" r="10.6" fill="#000" fill-opacity="0.2"/>
-      <circle cx="22" cy="20.6" r="10.2" fill="url(#${id}-disk)"/>
-      <text x="22" y="25" text-anchor="middle" font-family="system-ui,-apple-system,sans-serif"
-        font-size="13" font-weight="800" fill="${dark}">${label}</text>
-    </svg>`;
+function pinIcon(kind) {
   return divIcon(
-    `<div class="sg-pin">
-      <span class="sg-pin__shadow"></span>
-      <div class="sg-pin__body">${svg}</div>
-    </div>`,
-    [44, 58],
-    [22, 55]
+    '<span class="sg-pin sg-pin--' + kind + '"><span></span></span>',
+    [36, 44],
+    [18, 43]
   );
 }
 
-export const pickupIcon = pinIcon("a", ["#6ee7b7", "#10b981", "#047857"], "A");
-export const dropoffIcon = pinIcon("b", ["#fda4af", "#f43f5e", "#be123c"], "B");
+export const pickupIcon = pinIcon("pickup");
+export const dropoffIcon = pinIcon("dropoff");
 
 export const currentLocationIcon = divIcon(
   `<div class="sg-me">
@@ -129,7 +88,7 @@ function truckSvg(w, h) {
     <svg width="${w}" height="${h}" viewBox="0 0 34 64" xmlns="http://www.w3.org/2000/svg">
       <defs>
         ${sideShade(`${id}-cab`, "#172554", "#1d4ed8", "#60a5fa", 4, 30)}
-        ${sideShade(`${id}-box`, "#94a3b8", "#e2e8f0", "#ffffff", 2.5, 31.5)}
+        ${sideShade(`${id}-box`, "#1239a9", "#2059e5", "#407aff", 2.5, 31.5)}
         ${glass(`${id}-glass`)}
       </defs>
       <rect x="1.6" y="7" width="3" height="4" rx="1" fill="#172554"/>
@@ -140,7 +99,7 @@ function truckSvg(w, h) {
       <path d="M5.6 3.6l2.6-.8-.4 2-2.4 1zM28.4 3.6l-2.6-.8.4 2 2.4 1z" fill="#fffbeb"/>
       <rect x="9" y="19.5" width="16" height="2.5" fill="#0f172a"/>
       <rect x="2.5" y="21.5" width="29" height="41" rx="3" fill="url(#${id}-box)"/>
-      <rect x="14.5" y="23.5" width="5" height="37" rx="1.5" fill="#2563eb" opacity="0.9"/>
+      <path d="M3 45L31 31v7L3 52Z" fill="#ff851f"/>
       <path d="M3.5 28h27M3.5 34h27M3.5 40h27M3.5 46h27M3.5 52h27M3.5 58h27" stroke="#0f172a" stroke-opacity="0.08"/>
       <rect x="4" y="60" width="5" height="1.6" rx=".8" fill="#ef4444"/>
       <rect x="25" y="60" width="5" height="1.6" rx=".8" fill="#ef4444"/>
@@ -227,26 +186,29 @@ function vehicleIcon({ art, heading = 0, live = false, bot = false }) {
   );
 }
 
-const HEADING_STEP = 15;
-const vehicleIconCache = new Map();
+const vehicleIcons = new Map();
 
-/**
- * Static vehicle marker (e.g. nearby drivers). Headings are bucketed to
- * 15° so icons can be cached and reused instead of rebuilt per render.
- */
-export function getVehicleIcon(type, heading = 0) {
-  const kind = VEHICLE_ART[type] ? type : "car";
-  const bucket = (Math.round(heading / HEADING_STEP) * HEADING_STEP) % 360;
-  const key = `${kind}:${bucket}`;
-  if (!vehicleIconCache.has(key)) {
-    vehicleIconCache.set(key, vehicleIcon({ art: VEHICLE_ART[kind](), heading: bucket }));
+export function getVehicleIcon(type, offline = false) {
+  const kind = Object.hasOwn(VEHICLE_ART, type) ? type : "car";
+  const key = offline ? "offline-" + kind : kind;
+  if (!vehicleIcons.has(key)) {
+    vehicleIcons.set(key, divIcon(
+      `<span class="sg-parked${offline ? " sg-parked--offline" : ""}"><svg viewBox="0 0 88 46" aria-hidden="true"><use href="#sg-vehicle-${kind}"/></svg></span>`,
+      [44, 44], [22, 22], "sg-marker sg-marker--vehicle"
+    ));
   }
-  return vehicleIconCache.get(key);
+  return vehicleIcons.get(key);
 }
 
-/** Live (animated) markers; SmoothMarker drives --h on `.sg-veh`. */
-export const liveDriverIcon = vehicleIcon({ art: carSvg("graphite", 28, 49), live: true });
-export const liveBotIcon = vehicleIcon({ art: carSvg("violet", 28, 49), live: true, bot: true });
+export function getLiveVehicleIcon(type, bot = false) {
+  const kind = Object.hasOwn(VEHICLE_ART, type) ? type : "car";
+  const key = "live-" + kind + (bot ? "-bot" : "");
+  if (!vehicleIcons.has(key)) {
+    const art = kind === "car" ? carSvg(bot ? "violet" : "graphite", 28, 49) : VEHICLE_ART[kind]();
+    vehicleIcons.set(key, vehicleIcon({ art, live: true, bot }));
+  }
+  return vehicleIcons.get(key);
+}
 
 // ── Routes ─────────────────────────────────────────────────────────────
 
@@ -263,7 +225,7 @@ const line = (color, weight, opacity = 1) => ({
 export const ROUTE_LINE_STYLES = [
   line("#0f172a", 13, 0.12),
   line("#ffffff", 9),
-  line("#2563eb", 5),
+  line("#154fea", 5),
 ];
 export const BOT_ROUTE_LINE_STYLES = [
   line("#2e1065", 13, 0.12),
