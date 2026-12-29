@@ -16,10 +16,11 @@
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  margin-bottom: 12px;
+  margin-top: 14px;
   padding: 9px 14px;
   border-radius: 12px;
-  background: #e8f1ff;
+  border: 1px solid #dce7f9;
+  background: #ecf3ff;
   color: #1649bb;
   font-size: 13px;
   font-weight: 550;
