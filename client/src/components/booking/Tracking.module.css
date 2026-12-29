@@ -384,3 +384,6 @@
   .stats { font-size: 12px; }
   .trip summary, .fare { font-size: 15px; }
 }
+.toast { display: grid; min-width: 0; line-height: 1.35; }
+.toast strong { font-size: 14px; font-weight: 700; color: #102244; }
+.toast span { max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: #516580; }

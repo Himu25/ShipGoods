@@ -9,6 +9,12 @@ const GEOCODE_URL = "https://maps.googleapis.com/maps/api/geocode/json";
 
 const apiKey = () => process.env.GOOGLE_MAPS_API_KEY || process.env.GOOGLE_API_KEY;
 
+/** Place names as people say them: no emojis, no plus codes ("M3M7+5MH"). */
+const cleanPlace = (text) => String(text || "")
+  .replace(/\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|[\u200D\uFE0F]/gu, "")
+  .replace(/\b[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,3}\b,?/g, "")
+  .replace(/\s+/g, " ").replace(/\s+,/g, ",").trim();
+
 function parseSeconds(value) {
   // Routes API durations come back as "123s"
   if (typeof value !== "string") return null;
@@ -168,7 +174,7 @@ const LANDMARK_TYPES = [
 
 /**
  * Nearby landmarks (Places API, New) around a live point. Returns
- * {name, types} objects, [] on any failure — callers must handle an
+ * {name, types, road, area} objects, nearest first, [] on any failure — callers must handle an
  * empty list rather than crash.
  */
 export async function fetchNearbyLandmarks(lat, lng, maxResults = 8) {
@@ -182,11 +188,12 @@ export async function fetchNearbyLandmarks(lat, lng, maxResults = 8) {
       headers: {
         "Content-Type": "application/json",
         "X-Goog-Api-Key": key,
-        "X-Goog-FieldMask": "places.displayName,places.types",
+        "X-Goog-FieldMask": "places.displayName,places.types,places.addressComponents",
       },
       body: JSON.stringify({
         includedTypes: LANDMARK_TYPES,
         maxResultCount: maxResults,
+        rankPreference: "DISTANCE",
         locationRestriction: {
           circle: { center: { latitude: lat, longitude: lng }, radius: 300.0 },
         },
@@ -202,8 +209,14 @@ export async function fetchNearbyLandmarks(lat, lng, maxResults = 8) {
     const data = await res.json();
     const places = Array.isArray(data?.places) ? data.places : [];
     return places
-      .map((p) => ({ name: p.displayName?.text, types: p.types || [] }))
-      .filter((p) => typeof p.name === "string" && p.name.trim().length > 0);
+      .map((p) => {
+        const find = (type) => p.addressComponents?.find((c) => c.types?.includes(type))?.longText;
+        return {
+          name: cleanPlace(p.displayName?.text), types: p.types || [],
+          road: find("route") || null, area: AREA_TYPES.map(find).find(Boolean) || null,
+        };
+      })
+      .filter((p) => p.name);
   } catch (err) {
     console.error("Google Places API error:", err.message);
     return [];
@@ -247,8 +260,8 @@ export async function searchPlaces(text, near) {
     return (data.places || [])
       .filter((p) => Number.isFinite(p.location?.latitude) && Number.isFinite(p.location?.longitude))
       .map((p) => ({
-        name: p.displayName?.text || "",
-        address: p.formattedAddress || "",
+        name: cleanPlace(p.displayName?.text),
+        address: cleanPlace(p.formattedAddress),
         lat: p.location.latitude,
         lng: p.location.longitude,
       }));

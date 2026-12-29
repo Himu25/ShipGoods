@@ -73,7 +73,7 @@ const DriverMap = ({ booking, token }) => {
       if (String(bookingId) !== String(booking._id)) return;
       setPickupLocation({ lat: src.coordinates[0], lng: src.coordinates[1] });
       setRerouteTick((n) => n + 1);
-      message.warning(`Pickup changed to ${srcText}`, 10);
+      message.warning(`Pickup changed to ${String(srcText || "").split(",").slice(0, 2).join(",")}`, 10);
     });
     socket.on("customerMessage", ({ bookingId, text }) => {
       if (String(bookingId) === String(booking._id)) message.info(text, 10);

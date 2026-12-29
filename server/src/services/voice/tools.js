@@ -115,9 +115,10 @@ async function driverLocation({ booking, redis }) {
   const where = await getDriverWhereabouts(booking, redis);
   if (!where.available) return no("no_live_location", "The driver's live location isn't available right now. Don't guess; offer to connect the call to the driver.");
   const movement = { approaching: "The driver is getting closer.", stationary: "The driver hasn't moved since the last check.", moving_away: "The driver is moving away from the point for now." }[where.movement];
-  const place = [where.road, where.area].filter(Boolean).join(", ");
+  const place = [where.road || where.nearRoad, where.area].filter(Boolean).join(", ");
   return yes(list([
-    place && `The driver is on ${place}.`,
+    place && `The driver is ${where.road ? "on" : "near"} ${place}.`,
+    !where.road && !where.nearRoad && "The road name isn't known; if asked, give the area or landmark instead.",
     where.nearLandmark && `Nearest landmark: ${where.nearLandmark}.`,
     `About ${(where.distanceMeters / 1000).toFixed(1)} km from the ${where.headingTo} in a straight line; in Hindi say "${spokenDistance(where.distanceMeters)}".`,
     movement,
@@ -193,7 +194,7 @@ async function nextStep(redis, call) {
 async function verifyCode({ call, redis }, { code }) {
   if (call.verifiedAt) return yes(`Already verified. ${await nextStep(redis, call)}`);
   const digits = digitsOf(code);
-  if (digits.length !== 4) return no("bad_format", "The support code has 4 digits. Ask the customer to say them slowly, one by one.");
+  if (digits.length !== 4) return no("bad_format", "The support code has 4 digits, but a different number was heard. Ask the customer to say it once more, slowly.");
   const key = `voice:codeTries:${call.userId}`;
   const tries = await redis.incr(key);
   if (tries === 1) await redis.expire(key, 3600);

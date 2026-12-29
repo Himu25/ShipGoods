@@ -205,7 +205,9 @@ export async function getDriverWhereabouts(booking, redis) {
   return {
     available: true,
     road: place?.road || null,
-    area: place?.area || null,
+    // Without an exact address, the road of the nearest place that has one.
+    nearRoad: landmarks.find((l) => l.road)?.road || null,
+    area: place?.area || landmarks.find((l) => l.area)?.area || null,
     nearLandmark: names[0] || null,
     otherLandmarks: names.slice(1, 4).join(", ") || null,
     distanceMeters: where.distanceMeters,

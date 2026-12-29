@@ -392,6 +392,39 @@ test("fares: India time, server price, login needed", async () => {
   assert.ok(wait > 290000 && wait <= 300000, "drivers get 5 minutes");
 });
 
+test("the driver's road comes from nearby places, without emojis or map codes", async () => {
+  const booking = await book();
+  const { sessionId } = await start();
+  await redis.set(`driver:${driver.id}:location`, JSON.stringify({ ...north(1), updatedAt: Date.now() }), "EX", 60);
+  const nearby = globalThis.fetch;
+  globalThis.fetch = (url, options) => String(url).includes("searchNearby")
+    ? Response.json({ places: [
+      { displayName: { text: "Pratap Medical 🥼💊" }, addressComponents: [{ longText: "New Colony", types: ["sublocality_level_1"] }, {}] },
+      { displayName: { text: "Indian Bank" }, addressComponents: [{ longText: "Civil Line Road", types: ["route"] }] },
+    ] })
+    : nearby(url, options);
+  try {
+    const { message } = await tool(sessionId, "driver_location");
+    assert.match(message, /near Civil Line Road, New Colony\. Nearest landmark: Pratap Medical\./);
+  } finally {
+    globalThis.fetch = nearby;
+    await redis.del(`driver:${driver.id}:location`);
+  }
+  await tool(sessionId, "verify_code", { code: "4821" });
+  places = [{ displayName: { text: "Atal Chauk" }, formattedAddress: "M3M7+5MH, SH 5, Tagore Nagar", location: north(1) }];
+  assert.match((await tool(sessionId, "pickup_quote", { address: "Atal Chauk" })).message, /New pickup: Atal Chauk, SH 5, Tagore Nagar, 1\.0 km/);
+  await booking.deleteOne();
+});
+
+test("a promise to pass on feedback needs a recorded callback", () => {
+  const check = (text, toolCalls = []) =>
+    runChecks({ transcript: [{ role: "assistant", text }], toolCalls }).find((c) => c.name === "feedback_is_recorded").pass;
+  const promise = "I will definitely pass this feedback to my team.";
+  assert.equal(check(promise), false);
+  assert.equal(check(promise, [{ name: "request_callback", ok: true }]), true);
+  assert.equal(check("Shall I pass this to the team?"), true);
+});
+
 test("payments count only when Stripe confirms them", async () => {
   const booking = await book("completed");
   const pay = (paymentId) => send(`/booking/${booking.id}/payment`, { token: userToken, method: "PUT", body: { paymentId } });

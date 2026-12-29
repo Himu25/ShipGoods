@@ -181,7 +181,15 @@ const BookingPage = ({ booking }) => {
     const handlePickupChange = (data) => {
       if (data.bookingId !== booking._id) return;
       refresh();
-      toast.success("Pickup changed to " + data.srcText);
+      // The full address is in Trip details; an alert only needs the place.
+      const place = String(data.srcText || "").split(/[,(]/)[0].trim();
+      toast.success(
+        <span className={s.toast}>
+          <strong>Pickup updated</strong>
+          {place && <span>{place}</span>}
+        </span>,
+        { id: "pickup-changed", duration: 4000 }
+      );
     };
 
     // Catch up on arrival, pickup changes or a demo ending while offline.
