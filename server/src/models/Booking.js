@@ -102,8 +102,8 @@ const bookingSchema = new mongoose.Schema(
     noShow: Boolean,
     cancelSource: { type: String, enum: ["app", "voice"] },
     cancellationFee: { type: Number, default: 0 },
-    // Proves on a support call that the caller can open this booking in the
-    // app. Only the customer may ever see it.
+    // Older bookings only; codes are now one-time (services/supportCodes.js).
+    // Still declared so that it is never sent to anyone.
     supportCode: { type: String, select: false },
     // Served by a pretend driver (services/demoDriver.js); never charged.
     demo: Boolean,

@@ -211,8 +211,13 @@
   padding-block: 15px 16px;
 }
 .driver + .support { border-top: 1px solid #e8edf5; }
-.support > div { text-align: center; }
-.support > div > span { display: block; color: #526581; font-size: 12px; line-height: 1.25; font-weight: 550; }
+.codes { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 22px; }
+.codes:empty { display: none; }
+.codes > div { text-align: center; animation: codeIn .25s ease-out; }
+.codes > [data-purpose=cancel] strong span { color: #9b2234; background: #fdecee; }
+@keyframes codeIn { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .codes > div { animation: none; } }
+.codes > div > span { display: block; color: #526581; font-size: 12px; line-height: 1.25; font-weight: 550; }
 .support strong {
   display: flex;
   gap: 4px;
@@ -245,7 +250,7 @@
   background: linear-gradient(115deg, #2061f5, #1046dc);
   box-shadow: 0 3px 7px #154fea21;
 }
-.support a:only-child { max-width: none; }
+.support a:has(+ .codes:empty) { max-width: none; }
 .support a:hover { color: white; background: #103ec8; }
 .support a:active { box-shadow: none; }
 .trip {

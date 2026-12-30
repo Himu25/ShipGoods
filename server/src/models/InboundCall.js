@@ -36,7 +36,8 @@ const inboundCallSchema = new mongoose.Schema(
     adminId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     // Why the caller was turned away at the start; no tool works then.
     blocked: { type: String, enum: ["unknown_number", "finding_driver", "trip_started", "no_active_booking", "call_limit"] },
-    verifiedAt: { type: Date },
+    // What the caller gave the right code for: "cancel", "pickup".
+    verifiedFor: { type: [String], default: [] },
     status: { type: String, enum: ["active", "ended"], default: "active" },
     toolCalls: { type: [toolCallSchema], default: [] },
     transcript: { type: [turnSchema], default: [] },

@@ -9,6 +9,7 @@ import InboundCall from "../../models/InboundCall.js";
 import User from "../../models/User.js";
 import { normalizePhone } from "../accountContact.js";
 import { offerState } from "../bookings.js";
+import { hideCodes } from "../supportCodes.js";
 import { runChecks } from "./checks.js";
 
 const SESSION_MAX_MS = 30 * 60 * 1000; // the agent's own limit is 5 minutes
@@ -44,8 +45,10 @@ async function admit(userId, interactionId) {
 export async function chooseBooking(call, bookingId) {
   const booking = await Booking.findById(bookingId).select("driverId").lean();
   const adminId = await fleetAdmin(booking);
-  await InboundCall.updateOne({ _id: call._id }, { bookingId, adminId });
-  call.bookingId = bookingId;
+  // A code given for one booking never counts for another.
+  const verifiedFor = String(call.bookingId) === String(bookingId) ? call.verifiedFor : [];
+  await InboundCall.updateOne({ _id: call._id }, { bookingId, adminId, verifiedFor });
+  Object.assign(call, { bookingId, verifiedFor });
 }
 
 /** Phone networks may send a local number with a leading 0. */
@@ -142,6 +145,7 @@ export async function finishCall(payload) {
   call.checks = runChecks({ transcript, toolCalls: call.toolCalls });
   call.flagged = call.checks.some((check) => !check.pass);
   await call.save();
+  if (call.bookingId && call.userId) await hideCodes({ _id: call.bookingId, userId: call.userId });
   if (call.flagged) {
     console.warn(`Support call ${call.id} flagged:`, call.checks.filter((c) => !c.pass).map((c) => c.name).join(", "));
   }

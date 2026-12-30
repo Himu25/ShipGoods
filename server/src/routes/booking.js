@@ -14,9 +14,10 @@ import {
 import getRedisClient from "../redisClient.js";
 import { cacheActiveTrip, detectArrivalOnAccept } from "../services/activeTrip.js";
 import {
-  BookingError, cancelBooking, cancellationQuote, cancelNoShow, newSupportCode, offerDeadline,
+  BookingError, cancelBooking, cancellationQuote, cancelNoShow, offerDeadline,
   offerState, plain, releaseDriver, waitEndsAt,
 } from "../services/bookings.js";
+import { activeCodes } from "../services/supportCodes.js";
 import { createDemoDriver, deleteDemoDriver, endDemo, runDemo } from "../services/demoDriver.js";
 import { FareError, isLatLng, readQuote } from "../services/fare.js";
 import { haversineMeters, pickupLatLng } from "../services/geo.js";
@@ -136,7 +137,6 @@ router.post(
         destn: { type: "Point", coordinates: destn.coordinates },
         userId: req.user.id,
         price: fare.price,
-        supportCode: newSupportCode(),
         srcText,
         destnText,
         status: "pending",
@@ -147,9 +147,7 @@ router.post(
       });
 
       const rooms = drivers.map(driver => "offers:" + driver._id);
-      // The support code is the customer's secret; drivers never get it.
-      const { supportCode, ...offer } = savedBooking.toObject();
-      if (rooms.length) getIO()?.to(rooms).emit("pickupRequested", plain(offer));
+      if (rooms.length) getIO()?.to(rooms).emit("pickupRequested", plain(savedBooking));
 
       res.status(201).json({
         message: "Booking added successfully.",
@@ -371,13 +369,6 @@ router.get("/bookings", authenticateToken, async (req, res) => {
   }
 });
 
-/** The customer's code for this booking, created on first view for bookings
- * made before codes existed. */
-async function supportCodeFor(bookingId) {
-  await Booking.updateOne({ _id: bookingId, supportCode: null }, { supportCode: newSupportCode() });
-  return (await Booking.findById(bookingId).select("supportCode").lean())?.supportCode;
-}
-
 router.get("/booking/:id", authenticateToken, async (req, res) => {
   if (!validId(req, res, "id")) return;
 
@@ -404,8 +395,9 @@ router.get("/booking/:id", authenticateToken, async (req, res) => {
     const result = presentBooking(booking);
     if (isOwner) {
       if (CALLABLE_STATUSES.includes(result.status)) {
-        // The line the customer may call, only while calling is allowed.
-        result.support = { phone: process.env.SARVAM_AGENT_PHONE_NUMBER || null, code: await supportCodeFor(booking._id) };
+        // The line the customer may call, only while calling is allowed, and
+        // any code the agent has just asked for.
+        result.support = { phone: process.env.SARVAM_AGENT_PHONE_NUMBER || null, codes: await activeCodes(booking._id) };
       }
     }
     if (result.status === "arrived") {

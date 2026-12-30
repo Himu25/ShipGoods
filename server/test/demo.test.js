@@ -17,7 +17,7 @@ import Vehicle from "../src/models/Vehicle.js";
 import bookings from "../src/routes/booking.js";
 import voice from "../src/routes/voiceInbound.js";
 import getRedisClient from "../src/redisClient.js";
-import { endInterruptedDemos } from "../src/services/demoDriver.js";
+import { endInterruptedDemos, roadPath } from "../src/services/demoDriver.js";
 import { haversineMeters } from "../src/services/geo.js";
 import { getIO, initializeSocket } from "../src/services/socketService.js";
 
@@ -25,6 +25,7 @@ const dbName = "shipgoods_test_" + randomUUID().replaceAll("-", "");
 const PICKUP = [28.63, 77.21];
 const PHONE = "+919800000011";
 const realFetch = globalThis.fetch;
+let besidePin = [], farSide = null;
 let base, redis, user, token, rider, events, routingOffline, roadEndsShort;
 
 before(async () => {
@@ -45,8 +46,11 @@ before(async () => {
     }
     if (target.includes("project-osrm")) {
       if (routingOffline) return Response.json({ code: "NoRoute" });
+      if (target.includes("/nearest/")) return Response.json({ code: "Ok", waypoints: besidePin });
       const points = target.split("/driving/")[1].split("?")[0].split(";").map((p) => p.split(",").map(Number));
       points.at(-1)[1] += roadEndsShort / 111320; // the nearest road can be some way from the pin
+      // The far side of a divided highway is reached only by turning round.
+      if (farSide && points.at(-1)[0] === farSide[0]) points.splice(-1, 0, [farSide[0], farSide[1] + 0.02]);
       return Response.json({ code: "Ok", routes: [{ distance: 10000, duration: 1200, geometry: { coordinates: points } }] });
     }
     return new Response("offline", { status: 503 });
@@ -100,7 +104,7 @@ async function send(path, body, { auth = token, method = "POST" } = {}) {
   return { status: res.status, ...(await res.json().catch(() => ({}))) };
 }
 const request = (extra) => Booking.create({
-  userId: user.id, status: "pending", price: 680, distance: 10, duration: 1200, vehicleType: "truck", supportCode: "4821",
+  userId: user.id, status: "pending", price: 680, distance: 10, duration: 1200, vehicleType: "truck",
   src: { type: "Point", coordinates: PICKUP }, destn: { type: "Point", coordinates: [28.7, 77.3] },
   srcText: "Metro Gate 5, Delhi", destnText: "Karol Bagh, Delhi", offerExpiresAt: new Date(Date.now() + 60000), ...extra,
 });
@@ -143,7 +147,7 @@ test("a demo driver accepts, drives in over the socket, arrives, and is deleted"
   assert.equal(shown.driverId.demo, "bot");
   assert.equal(shown.driverId.name, started.driverName);
   assert.equal(shown.vehicleId.type, "truck");
-  assert.equal(shown.support.code, "4821");
+  assert.deepEqual(shown.support.codes, []);
   assert.deepEqual([shown.price, shown.distance, shown.duration], [680, 10, 1200]);
 
   const firstFix = await until(() => locations()[0], "first GPS fix");
@@ -173,6 +177,30 @@ test("a demo driver accepts, drives in over the socket, arrives, and is deleted"
   await until(nothingLeft, "the demo driver to be deleted");
 });
 
+test("after a pickup change the road stays clear of the old pickup", async () => {
+  const at = (km, east = 0) => ({ lat: PICKUP[0] + km * 0.009, lng: PICKUP[1] + east * 0.009 });
+  const old = at(0);
+  // The stub's direct road runs straight through the old pickup.
+  assert.equal((await roadPath(at(-2), at(1))).length, 2);
+  const around = await roadPath(at(-2), at(1), old);
+  assert.equal(around.length, 3, "goes round");
+  assert.deepEqual([around[0], around.at(-1)], [at(-2), at(1)]);
+  assert.equal((await roadPath(at(-2), at(0.05), old)).length, 2, "the next gate needs no detour");
+});
+
+test("a divided highway: the truck stops on its own side instead of driving past", async () => {
+  const from = { lat: PICKUP[0] - 0.02, lng: PICKUP[1] };
+  farSide = [PICKUP[1] + 0.00006, PICKUP[0]];
+  besidePin = [{ distance: 6, location: farSide }, { distance: 7, location: [PICKUP[1] - 0.00007, PICKUP[0]] }];
+  try {
+    const road = await roadPath(from, { lat: PICKUP[0], lng: PICKUP[1] });
+    assert.deepEqual(road, [from, { lat: PICKUP[0], lng: PICKUP[1] - 0.00007 }]);
+  } finally {
+    farSide = null;
+    besidePin = [];
+  }
+});
+
 test("missing roads leave the real driver search intact", async () => {
   routingOffline = true;
   const booking = await request();
@@ -194,7 +222,14 @@ test("support calls work on a demo trip: pickup change, then cancelling", async 
   assert.equal((await tool("driver_location")).ok, true);
   const transfer = await tool("prepare_transfer", { target: "driver" });
   assert.equal(transfer.code, "demo_driver");
-  assert.equal((await tool("verify_code", { code: "4821" })).ok, true);
+  // The code reaches the open booking screen the moment it is asked for.
+  const verify = async (purpose) => {
+    assert.equal((await tool(purpose + "_quote", { address: "Sai Hospital" })).code, "not_verified");
+    const { code } = await until(() => events.find((e) => e.name === "supportCode" && e.purpose === purpose && e.code), "the code");
+    assert.equal((await tool("verify_code", { code })).ok, true);
+    await until(() => events.some((e) => e.name === "supportCode" && e.purpose === purpose && !e.code), "the code to be hidden");
+  };
+  await verify("pickup");
 
   assert.equal((await tool("pickup_quote", { address: "Sai Hospital" })).ok, true);
   await thinks("pickup");
@@ -212,6 +247,7 @@ test("support calls work on a demo trip: pickup change, then cancelling", async 
   await until(() => events.some((e) => e.newStatus === "arrived"), "arrival at the new pickup", 14000);
   assert.ok(Math.abs(locations().at(-1).latitude - (PICKUP[0] + 0.009)) < 0.0004);
 
+  await verify("cancel");
   assert.equal((await tool("cancel_quote")).ok, true);
   await thinks("cancel");
   const cancelled = await tool("cancel_confirm", { confirmed: true });

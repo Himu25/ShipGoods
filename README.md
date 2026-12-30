@@ -50,7 +50,7 @@ Watch the vehicle follow the blue route to pickup. Open **Trip details** to chec
 
 - **[Fare quotes](server/src/services/fare.js)** — The API calculates the fare from the route, vehicle type, and applicable surcharges. It signs the quote for 15 minutes and checks that the pickup, drop-off, and vehicle still match when the customer books.
 - **[Live tracking](client/src/components/map/LiveLayers.jsx)** — I noticed the simulated truck cutting across corners between location updates. The [demo driver](server/src/services/demoDriver.js) now shares its road coordinates with the map. The marker follows each bend, and the blue line shows only the road ahead.
-- **[Voice support](server/voice-agent/README.md)** — A customer can ask where the driver is, change the pickup, or cancel by phone. The server checks the support code and asks for confirmation before making a change.
+- **[Voice support](server/voice-agent/README.md)** — A customer can ask where the driver is, change the pickup, or cancel by phone. The server checks a one-time code and asks for confirmation before making a change.
 
 ## Tech stack
 

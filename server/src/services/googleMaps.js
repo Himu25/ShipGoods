@@ -116,6 +116,43 @@ export async function fetchGoogleTrafficRoute(originLat, originLng, destLat, des
   }
 }
 
+/** Toll for a car on this route: { tolls: false }, { tolls: true, rupees } with
+ * rupees null when Google doesn't know the price, or null on any failure. */
+export async function fetchToll([originLat, originLng], [destLat, destLng]) {
+  const key = apiKey();
+  if (!key) return null;
+  try {
+    const res = await fetch(ROUTES_URL, {
+      method: "POST",
+      signal: AbortSignal.timeout(5000),
+      headers: {
+        "Content-Type": "application/json", "X-Goog-Api-Key": key,
+        "X-Goog-FieldMask": "routes.distanceMeters,routes.travelAdvisory.tollInfo",
+      },
+      body: JSON.stringify({
+        origin: { location: { latLng: { latitude: originLat, longitude: originLng } } },
+        destination: { location: { latLng: { latitude: destLat, longitude: destLng } } },
+        travelMode: "DRIVE",
+        extraComputations: ["TOLLS"],
+        routeModifiers: { tollPasses: ["IN_FASTAG"] },
+      }),
+    });
+    if (!res.ok) {
+      console.error("Google toll lookup failed:", res.status);
+      return null;
+    }
+    const route = (await res.json()).routes?.[0];
+    if (!route) return null;
+    const toll = route.travelAdvisory?.tollInfo;
+    if (!toll) return { tolls: false };
+    const price = toll.estimatedPrice?.find((p) => p.currencyCode === "INR");
+    return { tolls: true, rupees: price ? Number(price.units || 0) : null };
+  } catch (err) {
+    console.error("Google toll lookup error:", err.message);
+    return null;
+  }
+}
+
 const AREA_TYPES = ["sublocality_level_1", "sublocality", "neighborhood", "locality"];
 
 /**

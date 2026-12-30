@@ -19,6 +19,7 @@ import { bearingDegrees, haversineMeters, pickupLatLng } from "./geo.js";
 import { getIO } from "./socketService.js";
 
 const OSRM = "https://router.project-osrm.org/route/v1/driving";
+const OSRM_NEAREST = "https://router.project-osrm.org/nearest/v1/driving";
 const TICK_MS = 1000;
 const START_METERS = [3000, 3600];
 const MAX_DRIVE_METERS = 4000;
@@ -41,15 +42,113 @@ const MODELS = {
 const pick = (list) => list[crypto.randomInt(list.length)];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// After a pickup change, a road past the old pickup looks like a missed stop.
+const CLEAR_METERS = 80;
+const ROAD_WIDTH_METERS = 25; // to the other side of a divided highway
+const MAX_DETOUR = 1.5; // times the shortest road
+const GOOD_DETOUR = 1.15; // short enough to stop looking
+
+/** Road geometries through `stops`, shortest first; [] when there is none. */
+async function roads(stops, alternatives = false) {
+  const line = stops.map((p) => `${p.lng},${p.lat}`).join(";");
+  const url = `${OSRM}/${line}?overview=full&geometries=geojson${alternatives ? "&alternatives=3" : ""}`;
+  const data = await (await fetch(url, { signal: AbortSignal.timeout(5000) })).json();
+  if (data.code !== "Ok" || !Array.isArray(data.routes)) return [];
+  return data.routes
+    .map((route) => (route?.geometry?.coordinates || []).map(([lng, lat]) => ({ lat, lng })))
+    .filter((road) => road.length > 1 && road.every((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng)))
+    .sort((a, b) => pathLength(a) - pathLength(b));
+}
+
+function pathLength(path) {
+  let length = 0;
+  for (let i = 1; i < path.length; i++) length += metersBetween(path[i - 1], path[i]);
+  return length;
+}
+
+/** How close a path comes to a point, including between its vertices. */
+function clearance(path, point) {
+  const x = (p) => (p.lng - point.lng) * 111320 * Math.cos((point.lat * Math.PI) / 180);
+  const y = (p) => (p.lat - point.lat) * 111320;
+  let nearest = Infinity;
+  for (let i = 1; i < path.length; i++) {
+    const [ax, ay] = [x(path[i - 1]), y(path[i - 1])];
+    const [dx, dy] = [x(path[i]) - ax, y(path[i]) - ay];
+    const f = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+    nearest = Math.min(nearest, Math.hypot(ax + f * dx, ay + f * dy));
+  }
+  return nearest;
+}
+
+/** A detour point can sit in a side street, giving a drive in and back out. */
+function doublesBack(path) {
+  const seen = new Set();
+  let repeated = 0;
+  for (const { lat, lng } of path) {
+    const key = `${lat},${lng}`;
+    if (seen.has(key)) repeated++;
+    seen.add(key);
+  }
+  return repeated > 2;
+}
+
+/** Road points beside a pin. On a divided highway the pin can snap to the far
+ * side, which sends the truck kilometres past the pickup to turn round. */
+async function stopsBeside(pin) {
+  try {
+    const url = `${OSRM_NEAREST}/${pin.lng},${pin.lat}?number=8`;
+    const { waypoints = [] } = await (await fetch(url, { signal: AbortSignal.timeout(3000) })).json();
+    const stops = [];
+    for (const { distance, location: [lng, lat] } of waypoints) {
+      const near = distance <= waypoints[0].distance + ROAD_WIDTH_METERS;
+      if (near && stops.length < 2 && stops.every((s) => metersBetween(s, { lat, lng }) > 5)) stops.push({ lat, lng });
+    }
+    return stops.length ? stops : [pin];
+  } catch {
+    return [pin];
+  }
+}
+
+/** Every road from `from` to either side of the road at `to`, shortest first. */
+async function roadsTo(from, to, alternatives) {
+  const found = await Promise.all((await stopsBeside(to)).map((stop) => roads([from, stop], alternatives)));
+  return found.flat().sort((a, b) => pathLength(a) - pathLength(b));
+}
+
+/** The shortest road that stays clear of `avoid`, or simply the shortest when
+ * going round would be a long detour. */
+async function bestRoad(from, to, avoid) {
+  const direct = await roadsTo(from, to, Boolean(avoid));
+  if (!avoid || !direct.length || metersBetween(from, avoid) < 2 * CLEAR_METERS || metersBetween(to, avoid) < 2 * CLEAR_METERS) return direct[0];
+  const usable = (road) => clearance(road, avoid) >= CLEAR_METERS && pathLength(road) <= MAX_DETOUR * pathLength(direct[0]);
+  const clear = direct.find(usable);
+  if (clear) return clear;
+  const stops = await stopsBeside(to);
+  const across = bearingDegrees(from.lat, from.lng, to.lat, to.lng) + 90;
+  // [bearing, metres] from the old pickup: beside it first, then all around.
+  const tries = [
+    [[across, 500], [across + 180, 500]],
+    [0, 60, 120, 180, 240, 300].map((bearing) => [bearing, 700]),
+  ];
+  let best = null;
+  for (const points of tries) {
+    const found = await Promise.all(points.flatMap(([bearing, meters]) => stops.map((stop) => roads([from, {
+      lat: avoid.lat + (meters * Math.cos(bearing * Math.PI / 180)) / 111320,
+      lng: avoid.lng + (meters * Math.sin(bearing * Math.PI / 180)) / (111320 * Math.cos((avoid.lat * Math.PI) / 180)),
+    }, stop]).catch(() => []))));
+    for (const road of found.flat()) {
+      if (usable(road) && !doublesBack(road) && (!best || pathLength(road) < pathLength(best))) best = road;
+    }
+    if (best && pathLength(best) <= GOOD_DETOUR * pathLength(direct[0])) break;
+  }
+  return best || direct[0];
+}
+
 // Never draw a straight shortcut through blocks when routing fails. Only the
 // last stretch, from the nearest road to the pin itself, is straight.
-async function roadPath(from, to) {
-  const url = `${OSRM}/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`;
-  const data = await (await fetch(url, { signal: AbortSignal.timeout(5000) })).json();
-  const points = data?.routes?.[0]?.geometry?.coordinates;
-  if (data.code !== "Ok" || !Array.isArray(points) || points.length < 2) return null;
-  const road = points.map(([lng, lat]) => ({ lat, lng }));
-  if (!road.every(p => Number.isFinite(p.lat) && Number.isFinite(p.lng))) return null;
+export async function roadPath(from, to, avoid) {
+  const road = await bestRoad(from, to, avoid);
+  if (!road) return null;
   const offRoad = metersBetween(road.at(-1), to);
   if (offRoad > MAX_OFF_ROAD_METERS) {
     throw new BookingError("pickup_off_road", "This pickup is too far from a road for a demo. Move the pin closer to a road.", 422);
@@ -89,8 +188,7 @@ async function approachPath(pickup) {
       return null;
     });
     if (!road) continue;
-    let length = 0;
-    for (let i = 1; i < road.length; i++) length += metersBetween(road[i - 1], road[i]);
+    const length = pathLength(road);
     const path = advance(road, Math.max(0, length - MAX_DRIVE_METERS));
     // Snapping to a road can put an otherwise distant start next to the pickup.
     if (length >= 2900 && metersBetween(path[0], pickup) >= 2000) return path;
@@ -198,7 +296,7 @@ export async function runDemo(bookingId, { driver, user, path, pickup: initialPi
 
       const pickup = pickupLatLng(booking.src);
       if (metersBetween(pickup, target) > 1) {
-        const updated = await roadPath(path[0], pickup).catch(() => null);
+        const updated = await roadPath(path[0], pickup, target).catch(() => null);
         const gap = updated && metersBetween(path[0], updated[0]);
         if (!updated || gap > MAX_OFF_ROAD_METERS) {
           // Stay at the last known point while waiting for a valid road.

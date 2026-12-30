@@ -1,6 +1,5 @@
 // Changes a customer can make to a booking. The app and the voice agent both
 // come through here, so a phone call can never do more than the app allows.
-import crypto from "node:crypto";
 import Booking from "../models/Booking.js";
 import Driver from "../models/Driver.js";
 import getRedisClient from "../redisClient.js";
@@ -19,8 +18,6 @@ export class BookingError extends Error {
     this.extra = extra;
   }
 }
-
-export const newSupportCode = () => String(crypto.randomInt(0, 10000)).padStart(4, "0");
 
 export function offerDeadline(createdAt, scheduledTime) {
   return new Date(Math.min(
@@ -124,20 +121,24 @@ export async function cancelBooking({ bookingId, userId, acceptedFee = 0, source
   return cancelled;
 }
 
+/** Throws when the pickup can't move at all, wherever it would go. */
+export function checkPickupMovable(booking) {
+  if (offerState(booking).status !== "accepted" || booking.paidAt) {
+    throw new BookingError("too_late", "The pickup can only be changed while the driver is on the way.");
+  }
+  if (booking.originalPickup?.length === 2) {
+    throw new BookingError("already_moved", "The pickup was already changed once, and that is the limit for a booking. Nothing is changed.");
+  }
+}
+
 /** Checks and prices moving the pickup to `point` ([lat, lng]). Nothing is
  * saved. */
 export async function quotePickupChange(booking, point) {
-  const { status } = offerState(booking);
-  if (status !== "accepted" || booking.paidAt) {
-    throw new BookingError("too_late", "The pickup can only be changed while the driver is on the way.");
-  }
+  checkPickupMovable(booking);
   if (!isLatLng(point)) throw new BookingError("bad_place", "That place has no usable location.", 400);
   const current = pickupLatLng(booking.src);
   const destn = booking.destn.coordinates.map(Number);
-  // Always measured from where it was first booked, so several small changes
-  // can't add up to a long one.
-  const origin = booking.originalPickup?.length === 2 ? booking.originalPickup : [current.lat, current.lng];
-  const fromOriginal = Math.round(haversineMeters(...origin, ...point));
+  const fromOriginal = Math.round(haversineMeters(current.lat, current.lng, ...point));
   if (fromOriginal > pickupChangeMaxMeters()) {
     throw new BookingError("too_far",
       `That is ${(fromOriginal / 1000).toFixed(1)} km from the original pickup. The limit is ${pickupChangeMaxMeters() / 1000} km. Nothing is changed. Ask for a place closer to the current pickup, ${String(booking.srcText || "").split(",").slice(0, 2).join(",").trim() || "shown in the app"}.`);
@@ -175,14 +176,14 @@ export async function applyPickupChange({ bookingId, userId, change }) {
   const booking = await Booking.findOne({ _id: bookingId, userId });
   if (!booking) throw new BookingError("not_found", "Booking not found.", 404);
   const updated = await Booking.findOneAndUpdate(
-    { _id: booking._id, userId, status: "accepted", "src.coordinates": change.from },
+    { _id: booking._id, userId, status: "accepted", "src.coordinates": change.from, originalPickup: null },
     {
       src: { type: "Point", coordinates: change.point },
       srcText: change.text,
       price: change.price,
       distance: change.distance,
       duration: change.duration,
-      originalPickup: booking.originalPickup?.length === 2 ? booking.originalPickup : change.from,
+      originalPickup: change.from,
     },
     { new: true }
   );

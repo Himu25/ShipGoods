@@ -87,18 +87,23 @@ function revealTrip(event) {
   }
 }
 
-function Support({ phone, code }) {
+const CODE_LABELS = { cancel: "Cancellation code", pickup: "Location code" };
+
+// A code appears only after the support agent asks for it, one per purpose.
+function Support({ phone, codes = [] }) {
   return (
     <div className={s.support} role="group" aria-label="Booking support">
       <a href={"tel:" + phone}><FiPhoneCall aria-hidden="true" /> Call support</a>
-      {code && (
-        <div>
-          <span>Support code</span>
-          <strong aria-label={String(code).split("").join(" ")}>
-            {String(code).split("").map((digit, index) => <span key={index}>{digit}</span>)}
-          </strong>
-        </div>
-      )}
+      <div className={s.codes} aria-live="polite">
+        {codes.map(({ purpose, code }) => (
+          <div key={purpose} data-purpose={purpose}>
+            <span>{CODE_LABELS[purpose]}</span>
+            <strong aria-label={code.split("").join(" ")}>
+              {code.split("").map((digit, index) => <span key={index}>{digit}</span>)}
+            </strong>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -182,15 +187,32 @@ const BookingPage = ({ booking }) => {
       refresh();
     };
 
+    const handleCode = ({ bookingId, purpose, code }) => {
+      if (bookingId !== booking._id) return;
+      setCurrentBooking((previous) => previous.support ? {
+        ...previous,
+        support: {
+          ...previous.support,
+          codes: [...(previous.support.codes || []).filter((c) => c.purpose !== purpose), ...(code ? [{ purpose, code }] : [])],
+        },
+      } : previous);
+    };
+    // The phone suspends this page during a call; catch up when it is back.
+    const handleVisible = () => { if (document.visibilityState === "visible") refresh(); };
+
     // Catch up on arrival, pickup changes or a demo ending while offline.
     socket.on("connect", refresh);
     socket.on("statusUpdated", handleStatusUpdate);
     socket.on("pickupChanged", handlePickupChange);
+    socket.on("supportCode", handleCode);
+    document.addEventListener("visibilitychange", handleVisible);
 
     return () => {
       socket.off("connect", refresh);
       socket.off("statusUpdated", handleStatusUpdate);
       socket.off("pickupChanged", handlePickupChange);
+      socket.off("supportCode", handleCode);
+      document.removeEventListener("visibilitychange", handleVisible);
     };
   }, [booking._id, booking.userId, refresh, socket]);
 
@@ -512,8 +534,8 @@ const BookingPage = ({ booking }) => {
             {support?.phone && (
               <p className={s.instructions}>
                 Call from your registered number for help with this trip.
-                {status === "accepted" && " You can move the pickup up to 2 km."}
-                {support.code && " Share the code only with support if asked."}
+                {status === "accepted" && !currentBooking.originalPickup?.length && " You can move the pickup once, up to 2 km."}
+                {" If you ask to cancel or move the pickup, a code appears here to read out."}
               </p>
             )}
           </div>
