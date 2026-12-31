@@ -2,6 +2,7 @@
 import React, { useState, useTransition } from "react";
 import { FiArrowRight, FiEye, FiEyeOff, FiLock, FiMail, FiSmartphone, FiUser } from "react-icons/fi";
 import ShipGoodsLogo from "./ShipGoodsLogo";
+import LoginPreview from "./LoginPreview";
 import styles from "./AuthForm.module.css";
 import { useRouter } from "next/navigation";
 import { useDispatch } from "react-redux";
@@ -118,31 +119,19 @@ const AuthForm = () => {
   return (
     <div className={styles.page} data-mode={isLogin ? "login" : "signup"}>
       <aside className={styles.scene} aria-hidden="true">
-        <div className={styles.sceneCopy}>
-          <p className={styles.kicker}>On-demand delivery</p>
-          <p className={styles.headline}>
-            From pickup<br />to <span>doorstep</span><b>.</b>
-          </p>
-        </div>
-        <svg className={styles.route} viewBox="0 0 260 200" fill="none" focusable="false">
-          <path d="M22 175C50 106 163 188 165 127S80 94 115 55C131 37 172 32 208 62"
-            stroke="currentColor" strokeWidth="2.6" strokeDasharray="6 8" strokeLinecap="round" />
-          <circle cx="22" cy="175" r="21" fill="white" fillOpacity=".2" />
-          <circle cx="22" cy="175" r="10" fill="#1550e8" stroke="white" strokeWidth="4" />
-          <ellipse cx="208" cy="66" rx="24" ry="6" fill="#082550" fillOpacity=".22" />
-          <path d="M208 65C202 58 183 39 183 26a25 25 0 1 1 50 0c0 13-19 32-25 39Z"
-            fill="#ff7621" stroke="white" strokeWidth="3" />
-          <circle cx="208" cy="26" r="9" fill="white" />
-        </svg>
+        <p className={styles.headline}>
+          From pickup<br />to doorstep
+        </p>
+        <LoginPreview />
       </aside>
 
       <section className={styles.panel} aria-labelledby="auth-title">
         <div className={styles.content}>
           <div className={styles.brand}><ShipGoodsLogo /></div>
-          <h1 id="auth-title">{isLogin ? "Welcome back" : "Create your account"}</h1>
+          <h1 id="auth-title">{isLogin ? "Log in to ShipGoods" : "Create your account"}</h1>
           <div className={styles.feedback} id="auth-feedback">
             <p className={styles.subtitle} aria-hidden={Boolean(error || signupSuccess)}>
-              {isLogin ? "Log in to book and track deliveries." : "You’ll use your number to log in."}
+              {isLogin ? "Book and track your deliveries" : "Use your phone number to log in"}
             </p>
             {error && <p role="alert" className={styles.error}>{error.message}</p>}
             {signupSuccess && (
@@ -172,7 +161,7 @@ const AuthForm = () => {
               name="phone"
               type="tel"
               placeholder="98765 43210"
-              hint={isLogin ? "10 digits in India, or add a country code." : undefined}
+              hint={isLogin ? "For numbers outside India, include the country code" : undefined}
               autoComplete={isLogin ? "username" : "tel"}
               value={formData.phone}
               invalid={error?.field === "phone"}

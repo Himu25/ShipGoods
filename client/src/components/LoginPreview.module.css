@@ -1,0 +1,44 @@
+/* Covers the panel and stays anchored to its lower edge, above the card. */
+.map {
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  bottom: 0;
+  width: max(100cqw, 85.72cqh);
+  aspect-ratio: 960 / 1120;
+  transform: translateX(-50%);
+  background: url("/brand/login-map.webp") center / cover no-repeat;
+}
+/* Clears the streets behind the headline and the card. */
+.map::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(#154fea 12%, #154fea00 38%, #154fea00 80%, #154fea);
+}
+.map > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+.driven, .ahead { fill: none; stroke: white; stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; }
+.driven { stroke-opacity: .45; }
+.pickup, .dropoff { stroke: white; stroke-width: 3.5; }
+.pickup { fill: var(--sg-pickup); }
+.dropoff { fill: var(--sg-dropoff); }
+.halo { fill: white; filter: drop-shadow(0 4px 8px #0a1f5c40); }
+
+.footer { margin-top: auto; padding: 0 24px 12px; }
+.card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px;
+  color: var(--sg-ink);
+  background: white;
+  border-radius: 12px;
+}
+.status { font-size: 20px; font-weight: 600; line-height: 24px; }
+.note, .eta { font-size: 14px; line-height: 20px; color: var(--sg-sub); }
+.note { margin-top: 4px; }
+.eta { flex: none; text-align: right; }
+.eta strong { display: block; margin-bottom: 4px; font-size: 20px; font-weight: 600; line-height: 24px; color: var(--sg-ink); font-variant-numeric: tabular-nums; }
+.credit { margin-top: 12px; font-size: 11px; line-height: 16px; text-align: center; color: #d5e0ff; }
