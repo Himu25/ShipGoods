@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { FiBarChart2, FiCalendar, FiChevronDown, FiGrid, FiList, FiLogOut, FiPackage, FiPhone, FiTruck } from "react-icons/fi";
+import { FiBarChart2, FiCalendar, FiChevronDown, FiGrid, FiList, FiLogOut, FiPackage, FiPhone, FiTruck, FiUsers } from "react-icons/fi";
 import { loadUserFromCookies, logout } from "@/store/authSlice";
 import ShipGoodsLogo from "./ShipGoodsLogo";
 import s from "./Navbar.module.css";
@@ -12,7 +12,7 @@ import s from "./Navbar.module.css";
 const links = {
   user: [["/", "Book delivery", FiPackage], ["/user/bookings", "My bookings", FiList]],
   driver: [["/driver/jobs", "Jobs", FiGrid], ["/driver/scheduled-bookings", "Scheduled", FiCalendar]],
-  admin: [["/admin/fleet", "Fleet", FiTruck], ["/admin/analytics", "Analytics", FiBarChart2], ["/admin/support", "Support", FiPhone]],
+  admin: [["/admin/fleet", "Fleet", FiTruck], ["/admin/analytics", "Analytics", FiBarChart2], ["/admin/support", "Support", FiPhone], ["/admin/users", "Users", FiUsers]],
 };
 
 export default function Navbar() {

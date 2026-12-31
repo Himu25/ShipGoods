@@ -34,23 +34,23 @@ I built ShipGoods around three questions a customer has before a pickup. **What 
 [Open ShipGoods](https://shipgoods-web.onrender.com) and create an account with your name, phone number, and password. Email is optional.
 
 1. Choose **Book delivery**. Search for **Connaught Place, New Delhi** and **Karol Bagh, New Delhi** as the pickup and drop-off. Select each address from the suggestions.
-2. Choose **Truck**, keep **As soon as possible**, and select **Book ride**.
+2. Choose **Truck**, keep **As soon as possible**, and select **Book delivery**.
 3. Review the route, distance, and fare. **Stop here if you only want to explore the live app.**
 
 > [!IMPORTANT]
-> **Confirm ride** sends a real request on the live site. If a driver accepts, the booking stays live. For a practice trip, use a [local setup](#run-locally) with no drivers online.
+> **Confirm delivery** sends a real request on the live site. If a driver accepts, the booking stays live. For a practice trip, use a [local setup](#run-locally) with no drivers online.
 
 ### Follow a simulated driver
 
-On your local instance, select **Confirm ride**. While the screen says **Finding your driver**, choose **Try a demo driver** → **Start demo**. This stops the search for a real driver.
+On your local instance, select **Confirm delivery**. While the screen says **Finding your driver**, choose **Try a demo driver** → **Start demo**. This stops the search for a real driver.
 
-Watch the vehicle follow the blue route to pickup. Open **Trip details** to check the fare and travel time. You can select **End demo** at any point, or let the simulation finish after the driver waits at pickup. No goods are collected and no payment is taken.
+Watch the vehicle follow the blue route to pickup. Use **Trip details** to check the fare and travel time. You can select **End demo** at any point, or let the simulation finish after the driver waits at pickup. No goods are collected and no payment is taken.
 
 ## How it works
 
 - **[Fare quotes](server/src/services/fare.js)** — The API calculates the fare from the route, vehicle type, and applicable surcharges. It signs the quote for 15 minutes and checks that the pickup, drop-off, and vehicle still match when the customer books.
 - **[Live tracking](client/src/components/map/LiveLayers.jsx)** — I noticed the simulated truck cutting across corners between location updates. The [demo driver](server/src/services/demoDriver.js) now shares its road coordinates with the map. The marker follows each bend, and the blue line shows only the road ahead.
-- **[Voice support](server/voice-agent/README.md)** — A customer can ask where the driver is, change the pickup, or cancel by phone. The server checks a one-time code and asks for confirmation before making a change.
+- **[Voice support](server/voice-agent/README.md)** — A customer can ask where the driver is, change the pickup, or cancel by phone. A change happens only when the caller reads out the one-time code shown in the app.
 
 ## Tech stack
 

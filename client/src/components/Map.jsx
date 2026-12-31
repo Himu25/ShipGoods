@@ -13,9 +13,9 @@ import RouteStops from "./delivery/RouteStops";
 import RouteMap from "./delivery/RouteMap";
 import Vehicle, { VehicleArt, vehicles } from "./delivery/Vehicle";
 import { api, useDelivery } from "./delivery/useDelivery";
+import { formatDistance, formatFare, formatMinutes } from "@/utils/format";
 import s from "./delivery/Delivery.module.css";
 
-const rupees = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2 });
 const empty = { text: "" };
 
 function nextMinute() {
@@ -168,8 +168,8 @@ export default function Delivery() {
     if (sending) return ["Sending request…"];
 
     if (locating && pickup.point) return ["Updating pickup…"];
-    if (!pickup.point) return ["Book ride", () => focusAddress(startField)];
-    if (!dropoff.point) return ["Book ride", () => focusAddress(endField)];
+    if (!pickup.point) return ["Book delivery", () => focusAddress(startField)];
+    if (!dropoff.point) return ["Book delivery", () => focusAddress(endField)];
     if (same) return ["Change drop-off", () => focusAddress(endField)];
     if (route.error) return ["Retry route", route.retry];
     if (fare.error) return ["Retry estimate", fare.retry];
@@ -177,8 +177,8 @@ export default function Delivery() {
     if (invalidTime) return ["Set pickup time", chooseTime];
     if (drivers.loading) return ["Checking vehicles…"];
     if (drivers.error) return ["Try again", drivers.retry];
-    if (review) return ["Confirm ride", submit];
-    return ["Book ride", () => showReview(true)];
+    if (review) return ["Confirm delivery", submit];
+    return ["Book delivery", () => showReview(true)];
   }
 
   const [label, handle] = action();
@@ -199,7 +199,6 @@ export default function Delivery() {
         <aside className={s.panel} aria-label="Booking">
           <div className={s.content}>
             <header className={s.heading}>
-              {!review && <div className={s.eyebrow}>Domestic shipping</div>}
               <h1 ref={heading} tabIndex={-1}>{review ? "Review delivery" : "Book a delivery"}</h1>
               {review && (
                 <button className={s.edit} aria-label="Edit delivery" disabled={sending || !!created} onClick={() => showReview(false)}>
@@ -277,8 +276,8 @@ export default function Delivery() {
           {!pickup.point ? "Choose pickup" : !dropoff.point ? "Choose drop-off" : "Route details"}
         </span>}
         {route.data && <div className={s.fare} aria-live="polite">
-          <div><strong>Estimated fare</strong><p>{Number(distance)} km · {Math.max(1, Math.round(duration))} min</p></div>
-          <b>{fare.data ? rupees.format(fare.data.price) : "—"}</b>
+          <div><strong>Estimated fare</strong><p>{formatDistance(distance)} · {formatMinutes(duration)}</p></div>
+          <b>{fare.data ? formatFare(fare.data.price) : "—"}</b>
         </div>}
         <button key={review ? "review" : "book"} type="button" onClick={handle} disabled={!handle}
           aria-busy={!handle} data-sending={sending || !!created} className={s.primary}>

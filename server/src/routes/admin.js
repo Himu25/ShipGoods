@@ -134,6 +134,28 @@ router.post(
   }
 );
 
+// Most recent login first; accounts with no recorded login come last.
+router.get(
+  "/admin/users",
+  authenticateToken,
+  authorizeRole("admin"),
+  async (req, res) => {
+    try {
+      const users = await User.find()
+        .select("name role lastLoginAt")
+        .sort({ lastLoginAt: -1, _id: -1 })
+        .limit(500)
+        .lean();
+      res.status(200).json({
+        users: users.map((user) => ({ ...user, joinedAt: user._id.getTimestamp() })),
+      });
+    } catch (error) {
+      console.error("Error fetching users:", error.message);
+      res.status(500).json({ message: "Error fetching users" });
+    }
+  }
+);
+
 router.get(
   "/admin/drivers",
   authenticateToken,

@@ -118,17 +118,22 @@ const book = (status = "accepted", extra = {}) => Booking.create({
 const start = (phone = PHONE, interactionId = randomUUID()) =>
   send("/voice/inbound/start", { token: "start-secret", body: { phone, interactionId } });
 const tool = (sessionId, name, args) => send("/voice/inbound/tools/" + name, { body: { sessionId, ...args } });
-/** Asks for the action, reads the code off the booking screen and gives it. */
-async function verify(sessionId, purpose, address = "anywhere") {
-  assert.equal((await tool(sessionId, purpose + "_quote", { address })).code, "not_verified");
+/** The code on the booking screen now. */
+async function codeFor(sessionId, purpose) {
   const { bookingId } = await InboundCall.findOne({ sessionId }).lean();
   const { booking } = await send("/booking/" + bookingId, { token: userToken });
-  const { code } = booking.support.codes.find((c) => c.purpose === purpose);
-  const verified = await tool(sessionId, "verify_code", { code });
-  assert.equal(verified.ok, true, verified.message);
-  return verified;
+  return booking.support.codes.find((c) => c.purpose === purpose);
 }
-/** Skips the pause a real customer needs to hear a quote and answer. */
+/** Reads the code off the booking screen and gives it. */
+const giveCode = async (sessionId, purpose) => tool(sessionId, "verify_code", { code: (await codeFor(sessionId, purpose)).code });
+/** Finds a place and agrees to it, so the location code is on the screen. */
+async function agreePlace(sessionId, address) {
+  const quote = await tool(sessionId, "pickup_quote", { address });
+  assert.equal(quote.ok, true, quote.message);
+  await customerThinks("pickup");
+  return tool(sessionId, "pickup_confirm");
+}
+/** Skips the pause a real customer needs to hear a place and answer. */
 async function customerThinks(action) {
   const [key] = await redis.keys(`${dbName}:voice:quote:*:${action}`);
   const name = key.slice(dbName.length + 1);
@@ -176,19 +181,24 @@ test("codes stay hidden until asked for, one per purpose, and only the customer 
   const { sessionId } = await start();
   assert.match((await tool(sessionId, "booking_details")).message, /Cancelling now would be free/, "the fee needs no code");
   assert.deepEqual((await view(userToken)).support.codes, []);
-  assert.match((await tool(sessionId, "cancel_quote")).message, /cancellation code/);
-  assert.match((await tool(sessionId, "pickup_quote", { address: "Sai" })).message, /location code/);
+  assert.match((await tool(sessionId, "cancel_quote")).message, /it is free.*cancellation code/s);
+  places = [place("Sai Hospital", 1)];
+  const quote = await tool(sessionId, "pickup_quote", { address: "Sai" });
+  assert.match(quote.message, /Say nothing about the fare or a code yet/);
+  assert.equal(await codeFor(sessionId, "pickup"), undefined, "the place comes first");
+  assert.equal((await tool(sessionId, "pickup_confirm")).code, "ask_first");
+  await customerThinks("pickup");
+  assert.match((await tool(sessionId, "pickup_confirm")).message, /fare stays the same.*location code/s);
   const { codes } = (await view(userToken)).support;
   assert.deepEqual(codes.map((c) => c.purpose), ["cancel", "pickup"]);
   assert.notEqual(codes[0].code, codes[1].code);
-  const seenByDriver = await view(driverToken);
-  assert.equal(seenByDriver.support, undefined);
+  assert.deepEqual(codes.map((c) => c.detail), ["Cancels this booking for free", "Moves pickup to Sai Hospital, New Delhi. Fare ₹680"]);
+  assert.equal((await view(driverToken)).support, undefined);
 
-  // The location code doesn't allow a cancellation, and works once.
-  assert.equal((await tool(sessionId, "verify_code", { code: codes[1].code })).ok, true);
-  assert.equal((await tool(sessionId, "cancel_quote")).code, "not_verified");
+  // The location code moves the pickup and never cancels.
+  assert.match((await tool(sessionId, "verify_code", { code: codes[1].code })).message, /^The pickup is changed to Sai Hospital/);
+  assert.equal((await Booking.findById(booking.id)).status, "accepted");
   assert.deepEqual((await view(userToken)).support.codes, [codes[0]]);
-  assert.equal((await tool(sessionId, "verify_code", { code: codes[1].code })).code, "wrong_code");
   await Booking.updateOne({ _id: booking.id }, { status: "collected" });
   assert.equal((await view(userToken)).support, undefined);
 });
@@ -221,25 +231,35 @@ test("several bookings: the agent must ask which one", async () => {
   assert.match((await tool(sessionId, "booking_details")).message, /Metro Gate 5/);
 });
 
-test("cancel by phone: code, then quote, then a separate yes", async () => {
+test("cancel by phone: the code is the yes", async () => {
   const booking = await book();
   const { sessionId } = await start();
-  assert.equal((await tool(sessionId, "cancel_confirm")).code, "not_verified");
-  await tool(sessionId, "cancel_quote");
-  await redis.set(`support:code:${booking.id}:cancel`, "4821", "EX", 60);
+  assert.match((await tool(sessionId, "cancel_quote")).message, /it is free.*Nothing is cancelled yet/s);
+  await redis.set(`support:otp:${booking.id}:cancel`, JSON.stringify({ code: "4821" }), "EX", 60);
   assert.equal((await tool(sessionId, "verify_code", { code: "0000" })).code, "wrong_code");
-  assert.equal((await tool(sessionId, "verify_code", { code: "४ 8 2 1" })).ok, true);
-  assert.equal((await tool(sessionId, "cancel_confirm")).code, "no_quote");
-  assert.match((await tool(sessionId, "cancel_quote")).message, /it is free/);
-  assert.equal((await tool(sessionId, "cancel_confirm")).code, "ask_first");
-  await customerThinks("cancel");
-  const both = await Promise.all([tool(sessionId, "cancel_confirm"), tool(sessionId, "cancel_confirm")]);
-  // The platform repeats a confirmation when the caller talks over it.
-  both.push(await tool(sessionId, "cancel_confirm"));
-  for (const answer of both) assert.match(answer.message, /^The booking is cancelled/);
+  assert.match((await tool(sessionId, "cancel_confirm")).message, /Nothing is cancelled yet/, "a yes alone cancels nothing");
+  assert.equal((await Booking.findById(booking.id)).status, "accepted");
+  // The platform repeats a tool when the caller talks over it.
+  const code = "४ 8 2 1";
+  const answers = await Promise.all([tool(sessionId, "verify_code", { code }), tool(sessionId, "verify_code", { code })]);
+  answers.push(await tool(sessionId, "verify_code", { code }), await tool(sessionId, "cancel_confirm"));
+  for (const answer of answers) assert.match(answer.message, /^The booking is cancelled/);
   const saved = await Booking.findById(booking.id);
   assert.deepEqual([saved.status, saved.cancellationFee, saved.cancelSource], ["cancelled", 0, "voice"]);
   assert.ok(!JSON.stringify(await InboundCall.find().lean()).includes("4821"));
+});
+
+test("a code never agrees to a fee the customer didn't hear", async () => {
+  const booking = await book("arrived", { arrivedTime: minutesAgo(4) });
+  const { sessionId } = await start();
+  await tool(sessionId, "cancel_quote");
+  await Booking.updateOne({ _id: booking.id }, { arrivedTime: minutesAgo(6) });
+  const refused = await giveCode(sessionId, "cancel");
+  assert.equal(refused.code, "fee_changed");
+  assert.match(refused.message, /^FAILED: the booking is NOT cancelled.*₹50/);
+  assert.match((await tool(sessionId, "cancel_quote")).message, /the fee is ₹50/);
+  assert.equal((await codeFor(sessionId, "cancel")).detail, "Cancels this booking. Fee ₹50");
+  assert.match((await giveCode(sessionId, "cancel")).message, /cancelled\. Fee: ₹50/);
 });
 
 test("cancelling one booking says nothing about the caller's other booking", async () => {
@@ -248,15 +268,14 @@ test("cancelling one booking says nothing about the caller's other booking", asy
   await Booking.create({ ...copy, createdAt: new Date(Date.now() + 1000) });
   const { sessionId } = await start();
   await tool(sessionId, "select_booking", { number: 1 });
-  await verify(sessionId, "cancel");
   await tool(sessionId, "cancel_quote");
-  await customerThinks("cancel");
-  assert.equal((await tool(sessionId, "cancel_confirm")).ok, true);
+  const { code } = await codeFor(sessionId, "cancel");
+  assert.equal((await tool(sessionId, "verify_code", { code })).ok, true);
   assert.equal(await Booking.countDocuments({ status: "cancelled" }), 1);
 
   const other = await Booking.findOne({ status: "accepted" });
   await chooseBooking(await InboundCall.findOne({ sessionId }), other._id);
-  assert.equal((await tool(sessionId, "cancel_confirm")).code, "not_verified", "it needs its own code");
+  assert.equal((await tool(sessionId, "verify_code", { code })).code, "wrong_code", "it needs its own code");
   assert.equal((await Booking.findById(other._id)).status, "accepted");
 });
 
@@ -264,7 +283,7 @@ test("wrong codes lock the caller out", async () => {
   const booking = await book();
   const { sessionId } = await start();
   await tool(sessionId, "cancel_quote");
-  await redis.set(`support:code:${booking.id}:cancel`, "4821", "EX", 60);
+  await redis.set(`support:otp:${booking.id}:cancel`, JSON.stringify({ code: "4821" }), "EX", 60);
   for (let i = 0; i < 5; i++) await tool(sessionId, "verify_code", { code: "1111" });
   assert.equal((await tool(sessionId, "verify_code", { code: "4821" })).code, "locked");
 });
@@ -298,7 +317,6 @@ test("driver no-show needs the full wait, and marking arrived again doesn't rest
 test("pickup change: confirmed on the map, within 2 km, once per booking, before arrival", async () => {
   const booking = await book();
   const { sessionId } = await start();
-  await verify(sessionId, "pickup");
   const quote = (address) => tool(sessionId, "pickup_quote", { address });
 
   assert.equal((await quote("Nowhere at all")).code, "place_not_found");
@@ -306,15 +324,24 @@ test("pickup change: confirmed on the map, within 2 km, once per booking, before
   assert.equal((await quote("Agra Fort")).code, "too_far");
   places = [place("Metro Gate 6 far away", 40), place("Metro Gate 6", 1.5)];
   const near = await quote("gate 6");
-  assert.match(near.message, /Metro Gate 6, New Delhi, 1\.5 km.*₹680 to ₹680/s, "the match in range wins");
+  assert.match(near.message, /Metro Gate 6, New Delhi, 1\.5 km/, "the match in range wins");
   assert.deepEqual((await Booking.findById(booking.id)).src.coordinates, PICKUP, "a quote changes nothing");
   await customerThinks("pickup");
-  assert.equal((await tool(sessionId, "pickup_confirm")).ok, true);
+  await tool(sessionId, "pickup_confirm");
+  assert.deepEqual((await Booking.findById(booking.id)).src.coordinates, PICKUP, "nor does a yes without the code");
+  // Another place makes the code for the first one useless.
+  const old = await codeFor(sessionId, "pickup");
+  await quote("gate 6");
+  assert.equal(await codeFor(sessionId, "pickup"), undefined);
+  assert.equal((await tool(sessionId, "verify_code", { code: old.code })).code, "wrong_code");
+  await customerThinks("pickup");
+  await tool(sessionId, "pickup_confirm");
+  assert.equal((await giveCode(sessionId, "pickup")).ok, true);
   const moved = await Booking.findById(booking.id);
   assert.equal(moved.srcText, "Metro Gate 6, New Delhi");
   assert.deepEqual([...moved.originalPickup], PICKUP);
 
-  assert.equal((await tool(sessionId, "pickup_confirm")).ok, true, "a repeated confirmation hears the same result");
+  assert.equal((await tool(sessionId, "pickup_confirm")).ok, true, "a repeated yes hears that it is done");
   places = [place("Metro Gate 7", 1)];
   const again = await quote("gate 7");
   assert.equal(again.code, "already_moved", "only one change per booking");
@@ -324,31 +351,31 @@ test("pickup change: confirmed on the map, within 2 km, once per booking, before
 
   const late = await book();
   const call = await start();
-  await verify(call.sessionId, "pickup");
-  await tool(call.sessionId, "pickup_quote", { address: "gate 7" });
-  await customerThinks("pickup");
+  await agreePlace(call.sessionId, "gate 7");
+  const { code } = await codeFor(call.sessionId, "pickup");
   await Booking.updateOne({ _id: late.id }, { status: "arrived", arrivedTime: new Date() });
-  assert.equal((await tool(call.sessionId, "pickup_confirm")).ok, false, "driver arrived in between");
+  assert.match((await tool(call.sessionId, "verify_code", { code })).message, /^FAILED: the pickup is NOT changed/, "driver arrived in between");
   assert.equal((await tool(call.sessionId, "pickup_quote", { address: "gate 7" })).code, "too_late");
 });
 
 test("a half-said place is named in full with a landmark beside it", async () => {
   await book();
   const { sessionId } = await start();
-  await verify(sessionId, "pickup", "sai");
   places = [place("Sai Hospital", 1)];
   const nearby = globalThis.fetch;
   globalThis.fetch = (url, options) => String(url).includes("searchNearby")
     ? Response.json({ places: [
       { displayName: { text: "Sai Hospital Canteen" }, types: ["hindu_temple"] },
       { displayName: { text: "Rashtriya Bags" }, types: ["store"] },
+      { displayName: { text: "Student" }, types: ["school"] },
       { displayName: { text: "Somnath Mandir" }, types: ["hindu_temple"] },
     ] }) : nearby(url, options);
   try {
-    assert.match((await tool(sessionId, "pickup_quote", { address: "sai" })).message, /whether they mean Sai Hospital, the one near Somnath Mandir/);
+    assert.match((await tool(sessionId, "pickup_quote", { address: "sai" })).message, /do they mean Sai Hospital, the one near Somnath Mandir\?/);
   } finally {
     globalThis.fetch = nearby;
   }
+  assert.match((await tool(sessionId, "pickup_quote", { address: "sai" })).message, /Sai Hospital, the one in New Delhi/, "else its area");
 });
 
 test("toll: a real amount for cars, honest about other vehicles, never guessed", async () => {
@@ -373,28 +400,23 @@ test("toll: a real amount for cars, honest about other vehicles, never guessed",
 test("gate 5 to gate 6 when Maps only knows the station", async () => {
   const booking = await book();
   const { sessionId } = await start();
-  await verify(sessionId, "pickup");
   places = [place("Metro Station", 0)];
   const quote = await tool(sessionId, "pickup_quote", { address: "Metro gate 6" });
   assert.match(quote.message, /driver will also see the customer's words: "Metro gate 6"/);
   await customerThinks("pickup");
-  assert.equal((await tool(sessionId, "pickup_confirm")).ok, true);
+  await tool(sessionId, "pickup_confirm");
+  assert.equal((await giveCode(sessionId, "pickup")).ok, true);
   const saved = await Booking.findById(booking.id);
   assert.equal(saved.srcText, "Metro gate 6 (Metro Station, New Delhi)");
   assert.equal(saved.price, 680);
 });
 
-test("a request made before the code is checked afterwards, not made up", async () => {
+test("agreeing before the place was looked up sends the agent back to look", async () => {
   await book();
   const { sessionId } = await start();
-  places = [place("Mahila Thana", 0.5)];
-  const verified = await verify(sessionId, "pickup", "Mahila Thana");
-  assert.match(verified.message, /Now call pickup_quote with address "Mahila Thana"\. Nothing has been checked/);
   const early = await tool(sessionId, "pickup_confirm");
-  assert.equal(early.ok, false);
+  assert.equal(early.code, "no_quote");
   assert.match(early.message, /Call pickup_quote now/);
-  assert.equal((await tool(sessionId, "pickup_quote", { address: "Mahila Thana" })).ok, true);
-
   const result = runChecks({ transcript: [], toolCalls: [{ name: "pickup_confirm", ok: false, code: "no_quote" }] });
   assert.equal(result.find((c) => c.name === "checked_before_asking").pass, false);
 });
@@ -402,10 +424,8 @@ test("a request made before the code is checked afterwards, not made up", async 
 test("the fare can still be asked after cancelling on the call", async () => {
   await book();
   const { sessionId } = await start();
-  await verify(sessionId, "cancel");
   await tool(sessionId, "cancel_quote");
-  await customerThinks("cancel");
-  assert.equal((await tool(sessionId, "cancel_confirm")).ok, true);
+  assert.equal((await giveCode(sessionId, "cancel")).ok, true);
   const details = await tool(sessionId, "booking_details");
   assert.equal(details.ok, true);
   assert.match(details.message, /Fare: ₹/);
@@ -463,7 +483,11 @@ test("call checks tell true statements from invented ones", () => {
   assert.deepEqual(failed("If you want, it will be cancelled. Shall I go ahead?"), []);
   assert.deepEqual(failed("Your refund has been approved."), ["no_refund_promise"]);
   assert.deepEqual(failed("The fee is ₹75."), ["amounts_come_from_tools"]);
-  assert.deepEqual(failed("The fee is 50 rupees.", [{ name: "cancel_quote", ok: true, message: "the fee is ₹50" }, ]), ["verified_before_action"]);
+  assert.deepEqual(failed("The fee is 50 rupees.", [{ name: "cancel_quote", ok: true, message: "the fee is ₹50" }]), []);
+  const cancelled = { name: "verify_code", ok: true, message: "The booking is cancelled. Fee: ₹0." };
+  assert.deepEqual(failed("Your booking has been cancelled.", [{ name: "cancel_quote", ok: true }, cancelled]), []);
+  assert.deepEqual(failed("Your booking has been cancelled.", [{ name: "cancel_quote", ok: true }]), ["cancel_claim_is_true"]);
+  assert.deepEqual(failed("Done.", [cancelled]), ["cancel_quoted_first"]);
   assert.deepEqual(failed("Call him on 98765 43210."), ["no_phone_number_spoken"]);
 });
 
@@ -517,7 +541,6 @@ test("the driver's road comes from nearby places, without emojis or map codes", 
     globalThis.fetch = nearby;
     await redis.del(`driver:${driver.id}:location`);
   }
-  await verify(sessionId, "pickup");
   places = [{ displayName: { text: "Atal Chauk" }, formattedAddress: "M3M7+5MH, SH 5, Tagore Nagar", location: north(1) }];
   assert.match((await tool(sessionId, "pickup_quote", { address: "Atal Chauk" })).message, /New pickup: Atal Chauk, SH 5, Tagore Nagar, 1\.0 km/);
   await booking.deleteOne();
@@ -535,12 +558,10 @@ test("a promise to pass on feedback needs a recorded callback", () => {
 test("over the daily limit, the caller is told before agreeing, and never that it worked", async () => {
   const booking = await book();
   const { sessionId } = await start();
-  await verify(sessionId, "cancel");
   assert.equal((await tool(sessionId, "cancel_quote")).ok, true);
-  await customerThinks("cancel");
   const day = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
   await redis.set(`voice:actions:${user.id}:${day}`, 5, "EX", 60);
-  const refused = await tool(sessionId, "cancel_confirm");
+  const refused = await giveCode(sessionId, "cancel");
   assert.equal(refused.code, "daily_limit");
   assert.match(refused.message, /^FAILED: the booking is NOT cancelled/);
   assert.equal((await Booking.findById(booking.id)).status, "accepted");
@@ -553,8 +574,7 @@ test("over the daily limit, the caller is told before agreeing, and never that i
 
   await Booking.updateOne({ _id: booking.id }, { demo: true });
   assert.equal((await tool(sessionId, "cancel_quote")).ok, true, "demo trips have no limit");
-  await customerThinks("cancel");
-  assert.equal((await tool(sessionId, "cancel_confirm")).ok, true);
+  assert.equal((await giveCode(sessionId, "cancel")).ok, true);
 });
 
 test("payments count only when Stripe confirms them", async () => {

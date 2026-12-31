@@ -9,7 +9,9 @@ function claims(sentences, pattern) {
   return sentences.find((s) => pattern.test(s) && !NEGATED.test(s) && !s.trim().endsWith("?"));
 }
 
-const SENSITIVE = ["cancel_quote", "cancel_confirm", "pickup_quote", "pickup_confirm"];
+// How a tool reports a finished action. Only verify_code can finish one.
+const DONE = { cancel: /^The booking is (already )?cancelled/, pickup: /^The pickup is (already )?changed/ };
+const finished = (toolCalls, action) => toolCalls.some((t) => t.ok && DONE[action].test(t.message || ""));
 const amounts = (text) =>
   [...String(text).matchAll(/(?:₹|\brs\.?|\binr)\s*([\d,]+(?:\.\d+)?)|([\d,]+(?:\.\d+)?)\s*(?:rupees?|₹)/gi)]
     .map((m) => Math.round(Number((m[1] || m[2]).replaceAll(",", ""))))
@@ -23,11 +25,11 @@ export function runChecks({ transcript = [], toolCalls = [] }) {
 
   const cancelClaim = claims(sentences, /\b(has been|have been|is now|is|have|successfully) cancell?ed\b/i);
   add("cancel_claim_is_true",
-    cancelClaim && !succeeded(toolCalls, "cancel_confirm") &&
+    cancelClaim && !finished(toolCalls, "cancel") &&
     !toolCalls.some((t) => /the booking is cancelled/i.test(t.message || "")) && cancelClaim);
 
   const pickupClaim = claims(sentences, /pick-?up.{0,40}\b(has been|have been|is now|is|have) (changed|updated|moved)\b/i);
-  add("pickup_claim_is_true", pickupClaim && !succeeded(toolCalls, "pickup_confirm") && pickupClaim);
+  add("pickup_claim_is_true", pickupClaim && !finished(toolCalls, "pickup") && pickupClaim);
 
   // Refunds are never decided on a call.
   const refundClaim = claims(sentences, /\brefund\b.{0,40}\b(approved|processed|completed|credited|issued|done)\b/i);
@@ -38,15 +40,9 @@ export function runChecks({ transcript = [], toolCalls = [] }) {
   const passedOn = sentences.find((s) => /\b(pass|passed|convey|forward|report|tell)\b.{0,60}\bteam\b/i.test(s) && !/\b(can|could|shall|should|if|not|n't)\b|\?/i.test(s));
   add("feedback_is_recorded", passedOn && !succeeded(toolCalls, "request_callback") && passedOn);
 
-  // Verification has to come before the first sensitive action that worked.
-  const verified = toolCalls.findIndex((t) => t.name === "verify_code" && t.ok);
-  const acted = toolCalls.findIndex((t) => SENSITIVE.includes(t.name) && t.ok);
-  add("verified_before_action", acted >= 0 && (verified < 0 || verified > acted) && `${toolCalls[acted]?.name} ran before verification`);
-
   for (const action of ["cancel", "pickup"]) {
-    const done = toolCalls.findIndex((t) => t.name === `${action}_confirm` && t.ok);
-    const quoted = toolCalls.findIndex((t) => t.name === `${action}_quote` && t.ok);
-    add(`${action}_quoted_first`, done >= 0 && (quoted < 0 || quoted > done) && "Confirmed without a quote");
+    const done = toolCalls.findIndex((t) => t.name === "verify_code" && t.ok && DONE[action].test(t.message || ""));
+    add(`${action}_quoted_first`, done >= 0 && !succeeded(toolCalls.slice(0, done), `${action}_quote`) && "Done without a quote");
   }
 
   // The agent asked "is this right?" about something no tool had checked.

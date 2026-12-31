@@ -15,16 +15,16 @@ import {
 import { FareError, indiaHour } from "../fare.js";
 import { haversineMeters, pickupLatLng } from "../geo.js";
 import { fetchNearbyLandmarks, fetchToll, searchPlaces } from "../googleMaps.js";
-import { showCode, useCode } from "../supportCodes.js";
+import { hideCodes, showCode, useCode } from "../supportCodes.js";
 import { getDestinationETA, getDriverDetails, getDriverWhereabouts, getVehicleDetails } from "../tripService.js";
 import { chooseBooking } from "./calls.js";
 import { findPolicy } from "./policy.js";
 import { spokenDistance, spokenPlate } from "./spokenHindi.js";
 
 const MAX_TOOL_CALLS = 60; // per phone call
-const QUOTE_TTL_SEC = 120;
-// A person can't hear a fee and agree to it faster than this; a model that
-// quotes and confirms in one breath can.
+const QUOTE_TTL_SEC = 600; // as long as the code on the screen
+// A person can't hear a place and agree to it faster than this; a model that
+// finds and confirms in one breath can.
 const MIN_THINK_MS = 3000;
 const CODE_TRIES = 5; // per customer per hour
 const ACTIONS_PER_DAY = 5;
@@ -117,7 +117,7 @@ async function tripStatus({ booking, redis }) {
 async function driverLocation({ booking, redis }) {
   if (!onTheMove(booking)) return noDriverYet(booking);
   const where = await getDriverWhereabouts(booking, redis);
-  if (!where.available) return no("no_live_location", "The driver's live location isn't available right now. Don't guess; offer to connect the call to the driver.");
+  if (!where.available) return no("no_live_location", "The driver's live location isn't available right now. Don't guess; offer to pass a message to the driver.");
   const movement = { approaching: "The driver is getting closer.", stationary: "The driver hasn't moved since the last check.", moving_away: "The driver is moving away from the point for now." }[where.movement];
   const place = [where.road || where.nearRoad, where.area].filter(Boolean).join(", ");
   return yes(list([
@@ -179,7 +179,7 @@ async function messageDriver({ booking, io }, { message }) {
   const delivered = await tellDriver(io, booking, `Customer: "${text}"`);
   return delivered
     ? yes("The driver's app has received the message.")
-    : no("driver_offline", "The driver's app isn't connected, so the message was not delivered. Offer to connect the call to the driver.");
+    : no("driver_offline", "The driver's app isn't connected, so the message was not delivered. Offer a callback.");
 }
 
 /** Shows a toast in the driver's app; true only if an app is connected. */
@@ -199,42 +199,31 @@ async function policyAnswer(ctx, { question }) {
   return answer ? yes(`Policy: ${answer}`) : no("no_policy", "There is no written policy on this. Say so, and offer a callback.");
 }
 
-// --- Verification ----------------------------------------------------------
+// --- Quote, then code ------------------------------------------------------
+// What the customer agrees to lives on the server under this call. The code on
+// their screen stands for exactly that, so the model can't alter a fee, an
+// address or a booking, and can't act without the customer.
 
 const digitsOf = (value) => String(value ?? "")
   .replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x0966))
   .replace(/\D/g, "");
 
-// A request made before the code was given is kept, so the agent goes back and
-// checks it instead of making up a place or a fare.
-const waitingKey = (call) => `voice:waiting:${call._id}`;
-async function nextStep(redis, call) {
-  const raw = await redis.getdel(waitingKey(call));
-  const waiting = raw && JSON.parse(raw);
-  const todo = !waiting ? "Now call the quote tool for what the customer asked."
-    : waiting.name === "cancel_quote" ? "Now call cancel_quote."
-    : `Now call pickup_quote with address "${waiting.address}".`;
-  return `${todo} Nothing has been checked yet, so say no place, distance, fare or fee until that tool answers.`;
-}
+const quoteKey = (call, action) => `voice:quote:${call._id}:${call.bookingId}:${action}`;
+const saveQuote = (redis, call, action, quote) =>
+  redis.set(quoteKey(call, action), JSON.stringify({ at: Date.now(), ...quote }), "EX", QUOTE_TTL_SEC);
+const readQuote = async (redis, call, action) => JSON.parse(await redis.get(quoteKey(call, action)));
+const noQuote = (action) => no("no_quote", `This was never checked, or the check expired. Call ${action}_quote now with what the customer already said. Don't ask them to repeat it, and don't call it a technical problem.`);
 
-const PURPOSE = {
-  cancel: { code: "cancellation code", hindi: "कैंसिलेशन कोड", quote: "cancel_quote" },
-  pickup: { code: "location code", hindi: "लोकेशन कोड", quote: "pickup_quote" },
-};
-
-/** Puts the right code on the customer's screen the first time it is needed.
- * Null once the caller has given it. */
-async function askForCode({ booking, call, redis }, purpose, address = "") {
-  if (call.verifiedFor.includes(purpose)) return null;
-  const { code, hindi, quote } = PURPOSE[purpose];
-  await redis.set(waitingKey(call), JSON.stringify({ name: quote, address }), "EX", 600);
-  await showCode(booking, purpose);
-  return no("not_verified", `A 4-digit ${code} ("${hindi}") has just appeared on the booking screen in the customer's app. Ask them to open the booking and read it out, then call verify_code. It is not the code used for anything else.`);
-}
-
-async function verifyCode({ booking, call, redis }, { code }) {
+/** The right code does the action it was shown for, at once. */
+async function verifyCode(ctx, { code }) {
   const digits = digitsOf(code);
   if (digits.length !== 4) return no("bad_format", "The code has 4 digits, but a different number was heard. Ask the customer to say it once more, slowly.");
+  return once(ctx.redis, ctx.call, `code:${digits}`, () => tryCode(ctx, digits));
+}
+
+async function tryCode(ctx, digits) {
+  const { booking, call, redis } = ctx;
+  if (booking.status === "cancelled") return yes("The booking is already cancelled.");
   const key = `voice:codeTries:${call.userId}`;
   const tries = await redis.incr(key);
   if (tries === 1) await redis.expire(key, 3600);
@@ -242,33 +231,25 @@ async function verifyCode({ booking, call, redis }, { code }) {
   const purpose = await useCode(booking, digits);
   if (!purpose) return no("wrong_code", `That code doesn't match. ${CODE_TRIES - tries} tries left. Never hint at the right code.`);
   await redis.del(key);
-  await InboundCall.updateOne({ _id: call._id }, { $addToSet: { verifiedFor: purpose } });
-  return yes(`The ${PURPOSE[purpose].code} is right. ${await nextStep(redis, call)}`);
+  let result;
+  try {
+    const quote = await readQuote(redis, call, purpose);
+    result = !quote ? noQuote(purpose)
+      : !(await withinDailyLimit(redis, booking)) ? overLimit()
+      : await (purpose === "cancel" ? doCancel : doPickupChange)(call, quote);
+    await redis.del(quoteKey(call, purpose));
+  } catch (error) {
+    if (!(error instanceof BookingError)) throw error;
+    result = no(error.code, error.message);
+  }
+  // Said first, because the agent once announced a refused cancellation as done.
+  return result.ok ? result : { ...result, message: `${NOT_DONE[purpose]} ${result.message}` };
 }
 
-// --- Quote, then confirm ---------------------------------------------------
-// The quote lives on the server under this call. Confirming takes no
-// arguments, so the model can't alter a fee, an address or a booking.
-
-const quoteKey = (call, action) => `voice:quote:${call._id}:${action}`;
-const saveQuote = (redis, call, action, quote) =>
-  redis.set(quoteKey(call, action), JSON.stringify({ ...quote, bookingId: String(call.bookingId), at: Date.now() }), "EX", QUOTE_TTL_SEC);
-
-async function takeQuote(redis, call, action) {
-  const raw = await redis.get(quoteKey(call, action));
-  if (!raw) return { error: no("no_quote", `Not done: this was never checked, or the check expired. Call ${action}_quote now with what the customer already said, read out the result and ask again. Don't ask them to repeat it, and don't call it a technical problem.`) };
-  if (Date.now() - JSON.parse(raw).at < MIN_THINK_MS) {
-    return { error: no("ask_first", "Read the details to the customer, stop, and wait for a clear yes before confirming.") };
-  }
-  // Atomic, so two confirms can't both use it.
-  const taken = await redis.getdel(quoteKey(call, action));
-  if (!taken) return { error: no("already_used", "This is already being processed.") };
-  const quote = JSON.parse(taken);
-  if (quote.bookingId !== String(call.bookingId)) {
-    return { error: no("other_booking", `The booking changed since the quote. Call ${action}_quote again.`) };
-  }
-  return { quote };
-}
+const NOT_DONE = {
+  cancel: "FAILED: the booking is NOT cancelled. Tell the customer that.",
+  pickup: "FAILED: the pickup is NOT changed. Tell the customer that.",
+};
 
 const actionsKey = (userId) =>
   `voice:actions:${userId}:${new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10)}`;
@@ -288,18 +269,17 @@ async function cancelQuote({ booking, call, redis }) {
   if (await limitReached(redis, booking)) return overLimit();
   const quote = cancellationQuote(booking);
   if (!quote.allowed) return no("not_cancellable", quote.message);
-  const codeNeeded = await askForCode({ booking, call, redis }, "cancel");
-  if (codeNeeded) return codeNeeded;
   await saveQuote(redis, call, "cancel", { fee: quote.fee });
+  await showCode(booking, "cancel", quote.fee ? `Cancels this booking. Fee ${rupees(quote.fee)}` : "Cancels this booking for free");
   return yes(list([
     `Cancelling ${shortPlace(booking.srcText)} to ${shortPlace(booking.destnText)}:`,
-    quote.fee ? `the fee is ${rupees(quote.fee)}.` : "it is free.",
-    quote.fee > 0 && "The fee applies because the driver arrived and has already waited.",
-    "Nothing is cancelled yet. Tell the customer the fee, ask for a clear yes, then call cancel_confirm.",
+    quote.fee ? `the fee is ${rupees(quote.fee)}, because the driver arrived and has already waited.` : "it is free.",
+    'Nothing is cancelled yet. A 4-digit cancellation code ("कैंसिलेशन कोड") has just appeared on the booking screen in the app.',
+    "In one short turn say the fee, or that it is free, and that the booking will be cancelled when they read out this code. Then wait. Don't ask for a separate yes. When they give the code, call verify_code, which cancels at once.",
   ]));
 }
 
-/** Runs a confirmed action once per call and booking. When the customer talks over the
+/** Runs an action once per call and booking. When the customer talks over the
  * agent, the platform drops the answer and asks again; the repeat must hear
  * the same result and not "failed". */
 async function once(redis, call, action, run) {
@@ -324,54 +304,57 @@ async function once(redis, call, action, run) {
   return no("in_progress", "It isn't known yet whether this went through. Check with booking_details before saying anything.");
 }
 
-async function cancelConfirm({ booking: current, call, redis }) {
-  if (current.status === "cancelled") return yes(`The booking is cancelled. Fee: ${rupees(current.cancellationFee || 0)}.`);
-  const { quote, error } = await takeQuote(redis, call, "cancel");
-  if (error) return error;
-  if (!(await withinDailyLimit(redis, current))) return overLimit();
+async function doCancel(call, { fee }) {
   try {
-    const booking = await cancelBooking({ bookingId: call.bookingId, userId: call.userId, acceptedFee: quote.fee, source: "voice" });
+    const booking = await cancelBooking({ bookingId: call.bookingId, userId: call.userId, acceptedFee: fee, source: "voice" });
     return yes(`The booking is cancelled. Fee: ${rupees(booking.cancellationFee)}.${booking.cancellationFee ? " It can be paid in the app." : ""}`);
   } catch (err) {
-    if (err.code === "fee_changed") {
-      return no("fee_changed", `Not cancelled: the fee is now ${rupees(err.extra.fee)}. Call cancel_quote again and ask the customer.`);
-    }
-    throw err;
+    if (err.code !== "fee_changed") throw err;
+    return no("fee_changed", `The fee is now ${rupees(err.extra.fee)}. Call cancel_quote again: it shows a new code for the new fee.`);
   }
+}
+
+/** Kept for agent versions that ask for a yes: it can't cancel by itself. */
+async function cancelConfirm(ctx) {
+  if (ctx.booking.status === "cancelled") return yes(`The booking is cancelled. Fee: ${rupees(ctx.booking.cancellationFee || 0)}.`);
+  return cancelQuote(ctx);
 }
 
 const placeLabel = ({ name, address }) =>
   address.startsWith(name) ? address : [name, address].filter(Boolean).join(", ");
 
 // Easiest to recognise from the street, first.
-const LANDMARK_ORDER = ["hindu_temple", "mosque", "church", "school", "gas_station", "park", "atm"];
+const LANDMARK_ORDER = ["hindu_temple", "mosque", "church", "train_station", "bus_station", "hospital", "police", "school", "university", "gas_station", "bank", "park"];
 const wordsOf = (text) => String(text).toLowerCase().match(/[\p{L}\p{M}\p{N}]{3,}/gu) || [];
 
-/** Something well known beside a place, so the caller can tell two similarly
- * named places apart; null when there is nothing useful. */
+/** Something well known beside a place, or else its neighbourhood, so the
+ * caller can tell two similarly named places apart; null when there is neither. */
 async function landmarkNear(place) {
   const own = new Set(wordsOf(place.name));
-  const rank = ({ types }) => {
-    const i = LANDMARK_ORDER.findIndex((type) => types.includes(type));
-    return i < 0 ? LANDMARK_ORDER.length : i;
-  };
-  const near = (await fetchNearbyLandmarks(place.lat, place.lng, 8)).filter(({ name }) => !wordsOf(name).some((word) => own.has(word)));
-  return near.sort((a, b) => rank(a) - rank(b))[0]?.name || null;
+  const rank = ({ types }) => LANDMARK_ORDER.findIndex((type) => types.includes(type));
+  const known = (await fetchNearbyLandmarks(place.lat, place.lng, 8))
+    // One word such as "Student" is a poorly named map entry, not a landmark.
+    .filter((p) => rank(p) >= 0 && wordsOf(p.name).length > 1 && !wordsOf(p.name).some((word) => own.has(word)))
+    .sort((a, b) => rank(a) - rank(b))[0];
+  if (known) return `near ${known.name}`;
+  const area = place.address.split(",").map((part) => part.trim())
+    .find((part) => part && !/\d/.test(part) && !wordsOf(part).some((word) => own.has(word)));
+  return area ? `in ${area}` : null;
 }
 
 async function pickupQuote({ booking, call, redis }, { address }) {
   if (booking.status !== "accepted") {
-    return no("too_late", "The driver is already at the pickup, so it can't be changed. Offer to connect the call to the driver.");
+    return no("too_late", "The driver is already at the pickup, so it can't be changed. Offer to pass a message to the driver.");
   }
-  checkPickupMovable(booking); // refuse before showing a code
+  checkPickupMovable(booking); // refuse before searching
   if (await limitReached(redis, booking)) return overLimit();
   const text = cleanText(address, 200);
   if (text.length < 2) return no("need_address", "Ask where the new pickup should be.");
-  const codeNeeded = await askForCode({ booking, call, redis }, "pickup", text);
-  if (codeNeeded) return codeNeeded;
+  // A code already on the screen was for another place.
+  await Promise.all([hideCodes(booking, ["pickup"]), redis.del(quoteKey(call, "pickup"))]);
   const now = pickupLatLng(booking.src);
   const places = await searchPlaces(text, { ...now, radius: pickupChangeMaxMeters() });
-  if (!places) return no("maps_unavailable", "Address search isn't available right now. Offer to connect the call to the driver.");
+  if (!places) return no("maps_unavailable", "Address search isn't available right now. Offer to pass a message to the driver.");
   if (!places.length) return no("place_not_found", "Couldn't find that place. Ask for a nearby landmark and the area.");
   // Same-named places exist all over the city; prefer one that is in range.
   const inRange = (p) => haversineMeters(now.lat, now.lng, p.lat, p.lng) <= pickupChangeMaxMeters();
@@ -387,18 +370,35 @@ async function pickupQuote({ booking, call, redis }, { address }) {
   await saveQuote(redis, call, "pickup", { change: { ...change, text: label } });
   return yes(list([
     `New pickup: ${found}, ${(change.fromOriginalMeters / 1000).toFixed(1)} km from the original.`,
-    `The fare changes from ${rupees(booking.price)} to ${rupees(change.price)}.`,
+    `Only if they ask: ${fareChange(booking.price, change.price)}`,
     missing && `Google Maps doesn't show the exact spot, so the driver will also see the customer's words: "${text}". Tell the customer this.`,
     others.length > 0 && `Other matches on Google Maps: ${others.join("; ")}.`,
-    `Nothing is changed yet. Ask whether they mean ${place.name || found}${landmark ? `, the one near ${landmark}` : ""}, and tell them the new fare. Also say that the pickup can be changed only once. After a clear yes, call pickup_confirm. If they mean another place, ask for its name and call pickup_quote again.`,
+    `Nothing is changed yet. Ask one short question: do they mean ${place.name || found}${landmark ? `, the one ${landmark}` : ""}? Say nothing about the fare or a code yet. After a clear yes, call pickup_confirm. If they mean another place, call pickup_quote again with its name.`,
   ]));
 }
 
-async function pickupConfirm({ booking: current, call, redis }) {
-  const { quote, error } = await takeQuote(redis, call, "pickup");
-  if (error) return error;
-  if (!(await withinDailyLimit(redis, current))) return overLimit();
-  const booking = await applyPickupChange({ bookingId: call.bookingId, userId: call.userId, change: quote.change });
+const fareChange = (from, to) => Math.round(from) === Math.round(to)
+  ? "the fare stays the same."
+  : `the fare ${to > from ? "goes up" : "comes down"} from ${rupees(from)} to ${rupees(to)}.`;
+
+/** The customer agreed on the place: show the code that makes the change. */
+async function pickupConfirm({ booking, call, redis }) {
+  if (booking.originalPickup?.length) return yes(`The pickup is already changed to ${shortPlace(booking.srcText)}. Fare: ${rupees(booking.price)}.`);
+  const quote = await readQuote(redis, call, "pickup");
+  if (!quote) return noQuote("pickup");
+  if (Date.now() - quote.at < MIN_THINK_MS) return no("ask_first", "Ask the customer about the place, stop, and wait for a clear yes first.");
+  checkPickupMovable(booking);
+  const { price, text } = quote.change;
+  await showCode(booking, "pickup", `Moves pickup to ${shortPlace(text)}. Fare ${rupees(price)}`);
+  return yes(list([
+    `Nothing is changed yet; ${fareChange(booking.price, price)}`,
+    'A 4-digit location code ("लोकेशन कोड") has just appeared on the booking screen in the app.',
+    `In one short turn ${Math.round(price) === Math.round(booking.price) ? "" : "say the new fare and "}ask them to read out this code, then wait. Don't repeat the place or ask for another yes. When they give the code, call verify_code, which changes the pickup at once.`,
+  ]));
+}
+
+async function doPickupChange(call, { change }) {
+  const booking = await applyPickupChange({ bookingId: call.bookingId, userId: call.userId, change });
   return yes(`The pickup is changed to ${shortPlace(booking.srcText)}, and the driver's map is updated. New fare: ${rupees(booking.price)}.`);
 }
 
@@ -449,7 +449,7 @@ async function requestCallback({ call }, { reason }) {
   return yes("The callback request is recorded for the number they are calling from. Don't promise an exact time.");
 }
 
-// `booking`: needs a chosen booking. `verified`: needs the code for that purpose.
+// `booking`: needs a chosen booking. Only verify_code changes anything.
 // `live`: refused once the chosen booking is past collection.
 // `afterCancel`: still answers when the booking was cancelled, e.g. on this call.
 export const TOOLS = {
@@ -461,11 +461,11 @@ export const TOOLS = {
   toll_estimate: { run: tollEstimate, booking: true },
   message_driver: { run: messageDriver, booking: true },
   policy_answer: { run: policyAnswer },
-  verify_code: { run: verifyCode, booking: true },
+  verify_code: { run: verifyCode, booking: true, afterCancel: true },
   cancel_quote: { run: cancelQuote, booking: true },
-  cancel_confirm: { run: (ctx) => once(ctx.redis, ctx.call, "cancel", () => cancelConfirm(ctx)), booking: true, verified: "cancel", afterCancel: true },
+  cancel_confirm: { run: cancelConfirm, booking: true, afterCancel: true },
   pickup_quote: { run: pickupQuote, booking: true },
-  pickup_confirm: { run: (ctx) => once(ctx.redis, ctx.call, "pickup", () => pickupConfirm(ctx)), booking: true, verified: "pickup" },
+  pickup_confirm: { run: pickupConfirm, booking: true },
   prepare_transfer: { run: prepareTransfer, live: true },
   request_callback: { run: requestCallback },
 };
@@ -482,16 +482,8 @@ async function guard(tool, name, call) {
       ? no("choose_booking", "Ask which booking this is about, using list_bookings.")
       : no("no_bookings", "This customer has no active booking.");
   }
-  if (tool.verified && !call.verifiedFor.includes(tool.verified)) {
-    return no("not_verified", `Call ${tool.verified}_quote first. It shows the customer the code they need.`);
-  }
   return null;
 }
-
-const NOT_DONE = {
-  cancel_confirm: "FAILED: the booking is NOT cancelled. Tell the customer that.",
-  pickup_confirm: "FAILED: the pickup is NOT changed. Tell the customer that.",
-};
 
 const loggable = (args) => Object.fromEntries(
   Object.entries(args).slice(0, 10).map(([key, value]) => [key.replace(/[.$]/g, "_"), cleanText(value, 500)])
@@ -524,8 +516,6 @@ export async function runTool({ name, args = {}, call, redis, io }) {
       result = no("internal_error", "This isn't working right now. Say so honestly, and offer a callback.");
     }
   }
-  // Said first, because the agent once announced a refused cancellation as done.
-  if (!result.ok && NOT_DONE[name] && result.code !== "in_progress") result = { ...result, message: `${NOT_DONE[name]} ${result.message}` };
   await InboundCall.updateOne(
     { _id: call._id },
     { $push: { toolCalls: {

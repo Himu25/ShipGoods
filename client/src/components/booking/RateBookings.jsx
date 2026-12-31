@@ -4,9 +4,11 @@ import Cookies from "js-cookie";
 
 const RatingComponent = ({ bookingId, initialRating }) => {
   const [rating, setRating] = useState(initialRating || 0);
+  const [saved, setSaved] = useState(Boolean(initialRating));
 
   const handleRatingChange = async (value) => {
     setRating(value);
+    setSaved(false);
 
     try {
       const response = await fetch(
@@ -25,23 +27,22 @@ const RatingComponent = ({ bookingId, initialRating }) => {
         throw new Error("Failed to update rating");
       }
 
-      message.success("Rating updated successfully!");
+      setSaved(true);
     } catch (error) {
       console.error("Error updating rating:", error);
-      message.error("Failed to update the rating.");
+      message.error("Couldn’t save your rating. Please try again.");
     }
   };
 
   return (
-    <div className="rating-container mt-6 flex flex-col items-center">
-      <h3 className="text-lg font-medium mb-2">Rate Your Experience</h3>
+    <div className="rating-container pt-8 flex flex-col items-center">
+      <h3 className="text-lg font-semibold mb-2">Rate this delivery</h3>
       <Rate
-        className="rating-stars text-yellow-400 text-2xl"
         value={rating}
         onChange={handleRatingChange}
       />
-      <p className="text-sm text-gray-500 mt-2">
-        Thank you for rating our service!
+      <p className="mt-2 min-h-5 text-sm text-[var(--sg-sub)]" role="status">
+        {saved && "Thanks, your rating is saved"}
       </p>
     </div>
   );

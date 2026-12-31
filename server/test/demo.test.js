@@ -223,18 +223,16 @@ test("support calls work on a demo trip: pickup change, then cancelling", async 
   const transfer = await tool("prepare_transfer", { target: "driver" });
   assert.equal(transfer.code, "demo_driver");
   // The code reaches the open booking screen the moment it is asked for.
-  const verify = async (purpose) => {
-    assert.equal((await tool(purpose + "_quote", { address: "Sai Hospital" })).code, "not_verified");
+  const giveCode = async (purpose) => {
     const { code } = await until(() => events.find((e) => e.name === "supportCode" && e.purpose === purpose && e.code), "the code");
-    assert.equal((await tool("verify_code", { code })).ok, true);
+    const result = await tool("verify_code", { code });
+    assert.equal(result.ok, true, result.message);
     await until(() => events.some((e) => e.name === "supportCode" && e.purpose === purpose && !e.code), "the code to be hidden");
   };
-  await verify("pickup");
-
   assert.equal((await tool("pickup_quote", { address: "Sai Hospital" })).ok, true);
   await thinks("pickup");
-  const changed = await tool("pickup_confirm", { confirmed: true });
-  assert.equal(changed.ok, true, changed.message);
+  assert.equal((await tool("pickup_confirm")).ok, true);
+  await giveCode("pickup");
   // Speeding up shows the driver follows the new pickup, not the old one.
   process.env.DEMO_DRIVER_SPEED_MPS = "900";
   process.env.DEMO_DRIVER_WAIT_SECONDS = "60";
@@ -247,11 +245,8 @@ test("support calls work on a demo trip: pickup change, then cancelling", async 
   await until(() => events.some((e) => e.newStatus === "arrived"), "arrival at the new pickup", 14000);
   assert.ok(Math.abs(locations().at(-1).latitude - (PICKUP[0] + 0.009)) < 0.0004);
 
-  await verify("cancel");
   assert.equal((await tool("cancel_quote")).ok, true);
-  await thinks("cancel");
-  const cancelled = await tool("cancel_confirm", { confirmed: true });
-  assert.equal(cancelled.ok, true, cancelled.message);
+  await giveCode("cancel");
   await until(nothingLeft, "the demo driver to be deleted");
   const over = await Booking.findById(booking.id).lean();
   assert.deepEqual([over.status, over.cancelledBy, over.cancelSource, over.cancellationFee], ["cancelled", "customer", "voice", 0]);

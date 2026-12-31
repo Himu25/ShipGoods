@@ -45,10 +45,8 @@ async function admit(userId, interactionId) {
 export async function chooseBooking(call, bookingId) {
   const booking = await Booking.findById(bookingId).select("driverId").lean();
   const adminId = await fleetAdmin(booking);
-  // A code given for one booking never counts for another.
-  const verifiedFor = String(call.bookingId) === String(bookingId) ? call.verifiedFor : [];
-  await InboundCall.updateOne({ _id: call._id }, { bookingId, adminId, verifiedFor });
-  Object.assign(call, { bookingId, verifiedFor });
+  await InboundCall.updateOne({ _id: call._id }, { bookingId, adminId });
+  call.bookingId = bookingId;
 }
 
 /** Phone networks may send a local number with a leading 0. */

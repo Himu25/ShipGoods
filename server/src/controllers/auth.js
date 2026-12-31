@@ -93,6 +93,9 @@ export const login = async (req, res) => {
         expiresIn: "14h",
       }
     );
+    // A failed timestamp must not stop anyone from logging in.
+    await User.updateOne({ _id: user._id }, { lastLoginAt: new Date() })
+      .catch((error) => console.error("Last login not saved:", error.message));
 
     res.status(200).json({
       message: "Login successful",

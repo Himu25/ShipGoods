@@ -1,33 +1,33 @@
-// One-time codes for support calls. A code is made only when the caller asks
-// to cancel or to move the pickup, is shown on their booking screen, and works
-// for that one purpose. It proves the caller has the app open.
+// One-time codes for support calls. A code appears on the customer's booking
+// screen with what it will do, and reading it out is their consent: the server
+// acts as soon as the right code arrives.
 import crypto from "node:crypto";
 import getRedisClient from "../redisClient.js";
 import { getIO } from "./socketService.js";
 
 export const PURPOSES = ["cancel", "pickup"];
 const TTL_SECONDS = 600;
-const codeKey = (bookingId, purpose) => `support:code:${bookingId}:${purpose}`;
+const codeKey = (bookingId, purpose) => `support:otp:${bookingId}:${purpose}`;
 
 // Only the customer's own room: drivers never see a code.
-const show = (booking, purpose, code) =>
-  getIO()?.to(`user:${booking.userId}`).emit("supportCode", { bookingId: String(booking._id), purpose, code });
+const show = (booking, purpose, shown) =>
+  getIO()?.to(`user:${booking.userId}`).emit("supportCode", { bookingId: String(booking._id), purpose, ...shown });
 
-/** The codes on the customer's screen now: [{ purpose, code }]. */
+/** The codes on the customer's screen now: [{ purpose, code, detail }]. */
 export async function activeCodes(bookingId) {
-  const codes = await getRedisClient().mget(PURPOSES.map((purpose) => codeKey(bookingId, purpose)));
-  return PURPOSES.map((purpose, i) => ({ purpose, code: codes[i] })).filter(({ code }) => code);
+  const saved = await getRedisClient().mget(PURPOSES.map((purpose) => codeKey(bookingId, purpose)));
+  return PURPOSES.map((purpose, i) => saved[i] && { purpose, ...JSON.parse(saved[i]) }).filter(Boolean);
 }
 
-/** Shows a code for this purpose; asking again shows the same one. */
-export async function showCode(booking, purpose) {
-  const others = (await activeCodes(booking._id)).filter((c) => c.purpose !== purpose).map((c) => c.code);
-  let code;
-  do code = String(crypto.randomInt(0, 10000)).padStart(4, "0"); while (others.includes(code));
-  const redis = getRedisClient();
-  await redis.set(codeKey(booking._id, purpose), code, "EX", TTL_SECONDS, "NX");
-  code = await redis.get(codeKey(booking._id, purpose));
-  show(booking, purpose, code);
+/** Shows a code for this purpose; asking again shows the same one. `detail`
+ * tells the customer what it does, for example "Free cancellation". */
+export async function showCode(booking, purpose, detail) {
+  const active = await activeCodes(booking._id);
+  const others = active.filter((c) => c.purpose !== purpose).map((c) => c.code);
+  let code = active.find((c) => c.purpose === purpose)?.code;
+  while (!code || others.includes(code)) code = String(crypto.randomInt(0, 10000)).padStart(4, "0");
+  await getRedisClient().set(codeKey(booking._id, purpose), JSON.stringify({ code, detail }), "EX", TTL_SECONDS);
+  show(booking, purpose, { code, detail });
 }
 
 /** Uses up a code: the purpose it was for, or null when it is wrong. */
@@ -40,5 +40,5 @@ export async function useCode(booking, digits) {
 
 export async function hideCodes(booking, purposes = PURPOSES) {
   await getRedisClient().del(purposes.map((purpose) => codeKey(booking._id, purpose)));
-  for (const purpose of purposes) show(booking, purpose, null);
+  for (const purpose of purposes) show(booking, purpose, { code: null });
 }

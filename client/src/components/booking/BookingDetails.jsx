@@ -13,8 +13,9 @@ import { ClockCircleOutlined } from "@ant-design/icons";
 import moment from "moment";
 import RouteStops from "../delivery/RouteStops";
 import { VehicleArt, vehicles } from "../delivery/Vehicle";
-import { FiChevronLeft, FiPhoneCall, FiChevronDown, FiFileText, FiClock, FiNavigation, FiCheck, FiPlay, FiChevronRight } from "react-icons/fi";
+import { FiChevronLeft, FiPhoneCall, FiChevronDown, FiFileText, FiClock, FiNavigation, FiPlay, FiChevronRight } from "react-icons/fi";
 import Countdown from "./Countdown";
+import { formatDistance, formatFare, formatMinutes } from "@/utils/format";
 import s from "./Tracking.module.css";
 
 const DriverTracking = dynamic(() => import("./DriverTracking"), {
@@ -42,10 +43,10 @@ const stages = [
 ];
 
 const guidance = {
-  pending: "No charge if nobody accepts.",
-  accepted: "Get your goods ready for pickup.",
-  arrived: "Meet your driver at pickup.",
-  collected: "Your goods are on the way to drop-off.",
+  pending: "No charge if nobody accepts",
+  accepted: "Get your goods ready for pickup",
+  arrived: "Meet your driver at pickup",
+  collected: "Your goods are on the way to drop-off",
 };
 
 // The same vehicle artwork as booking, with a small streetscape behind it.
@@ -70,7 +71,7 @@ function Timeline({ status }) {
     <ol className={s.timeline} aria-label="Delivery stages">
       {stages.map(([key, label], index) => (
         <li key={key} aria-current={index === current ? "step" : undefined} data-done={index <= current}>
-          <span aria-hidden="true">{index < current && <FiCheck />}</span>{label}
+          <span aria-hidden="true" />{label}
         </li>
       ))}
     </ol>
@@ -95,12 +96,13 @@ function Support({ phone, codes = [] }) {
     <div className={s.support} role="group" aria-label="Booking support">
       <a href={"tel:" + phone}><FiPhoneCall aria-hidden="true" /> Call support</a>
       <div className={s.codes} aria-live="polite">
-        {codes.map(({ purpose, code }) => (
+        {codes.map(({ purpose, code, detail }) => (
           <div key={purpose} data-purpose={purpose}>
             <span>{CODE_LABELS[purpose]}</span>
             <strong aria-label={code.split("").join(" ")}>
               {code.split("").map((digit, index) => <span key={index}>{digit}</span>)}
             </strong>
+            {detail && <small>{detail}</small>}
           </div>
         ))}
       </div>
@@ -187,13 +189,13 @@ const BookingPage = ({ booking }) => {
       refresh();
     };
 
-    const handleCode = ({ bookingId, purpose, code }) => {
+    const handleCode = ({ bookingId, purpose, code, detail }) => {
       if (bookingId !== booking._id) return;
       setCurrentBooking((previous) => previous.support ? {
         ...previous,
         support: {
           ...previous.support,
-          codes: [...(previous.support.codes || []).filter((c) => c.purpose !== purpose), ...(code ? [{ purpose, code }] : [])],
+          codes: [...(previous.support.codes || []).filter((c) => c.purpose !== purpose), ...(code ? [{ purpose, code, detail }] : [])],
         },
       } : previous);
     };
@@ -334,12 +336,12 @@ const BookingPage = ({ booking }) => {
           ).format("MMMM Do YYYY, h:mm a")}`}
           icon={
             <ClockCircleOutlined
-              style={{ color: "#1890ff", fontSize: "50px" }}
+              style={{ color: "var(--sg-blue)", fontSize: "48px" }}
             />
           }
           extra={
             <Button onClick={() => router.push("/")} key="buy">
-              Go to Home
+              Go to home
             </Button>
           }
         />
@@ -372,7 +374,7 @@ const BookingPage = ({ booking }) => {
               </Button>
             ),
             <Button onClick={() => router.push("/")} key="buy">
-              Book Again
+              Book again
             </Button>,
           ]}
         />
@@ -384,8 +386,8 @@ const BookingPage = ({ booking }) => {
         <Result
           status="success"
           className={s.result}
-          title="Your goods have been delivered successfully!"
-          subTitle="Thank you for using our service. We hope to serve you again!"
+          title="Your goods are at the drop-off"
+          subTitle={isPaymentCompleted ? "Payment received" : undefined}
           extra={[
             <Button
               type="primary"
@@ -393,10 +395,10 @@ const BookingPage = ({ booking }) => {
               key="pay"
               disabled={isPaymentCompleted}
             >
-              {isPaymentCompleted ? "Payment Completed" : "Complete Payment"}
+              {isPaymentCompleted ? "Paid" : `Pay ${formatFare(currentBooking.price)}`}
             </Button>,
             <Button onClick={() => router.push("/")} key="buy">
-              Book Again
+              Book again
             </Button>,
             <RatingComponent
               key="rating"
@@ -419,9 +421,9 @@ const BookingPage = ({ booking }) => {
   const { status, price, distance, duration, offerExpiresAt, waitEndsAt } = currentBooking;
   const waiting = status === "arrived" && waitMs > 0;
   const title = awaitingStart ? "Scheduled pickup" : STATUS_LABEL[status] || status;
-  const hint = isDemo && status === "arrived" ? "Waiting at the pickup point."
-    : isDemo && status === "accepted" ? "Heading to your pickup point." : guidance[status];
-  const fare = Number(price).toLocaleString("en-IN", { style: "currency", currency: "INR" });
+  const hint = isDemo && status === "arrived" ? "Waiting at the pickup point"
+    : isDemo && status === "accepted" ? "Heading to your pickup point" : guidance[status];
+  const fare = formatFare(price);
   return (
     <div className={s.page}>
       <div className={result ? s.outcome : s.map} data-tracking={!!driver} data-waiting={waiting}>
@@ -441,6 +443,7 @@ const BookingPage = ({ booking }) => {
               </div>
               {!result && <StatusArt type={vehicleType} />}
             </div>
+            {!awaitingStart && <Timeline status={status} />}
             {status === "pending" && (
               <Countdown compact endsAt={offerExpiresAt} clockOffset={clockOffset} onEnd={refresh} label="Time left to find a driver">
                 Driver response time left
@@ -512,7 +515,6 @@ const BookingPage = ({ booking }) => {
             <FiChevronDown aria-hidden="true" />
           </summary>
           <div className={s.tripBody}>
-            <Timeline status={status} />
             <div className={s.stats}>
               {vehicles[vehicleType] && (
                 <span>
@@ -520,8 +522,8 @@ const BookingPage = ({ booking }) => {
                   {vehicles[vehicleType]}
                 </span>
               )}
-              {Number(distance) > 0 && <span><FiNavigation aria-hidden="true" />{Number(distance)} km</span>}
-              {Number(duration) > 0 && <span><FiClock aria-hidden="true" />{Math.max(1, Math.round(Number(duration) / 60))} min</span>}
+              {Number(distance) > 0 && <span><FiNavigation aria-hidden="true" />{formatDistance(distance)}</span>}
+              {Number(duration) > 0 && <span><FiClock aria-hidden="true" />{formatMinutes(Number(duration) / 60)}</span>}
             </div>
             {currentBooking.isScheduled && (
               <p className="mb-4 text-sm text-slate-600">Scheduled for {moment(currentBooking.scheduledTime).format("D MMM YYYY, h:mm a")}</p>
@@ -550,7 +552,7 @@ const BookingPage = ({ booking }) => {
       </div>
 
       <Modal
-        title="Complete Payment"
+        title="Pay by card"
         open={isPaymentModalVisible}
         onCancel={() => setPaymentModalVisible(false)}
         footer={[
@@ -564,11 +566,11 @@ const BookingPage = ({ booking }) => {
             loading={loading}
             disabled={loading || isPaymentCompleted}
           >
-            Pay Now
+            Pay now
           </Button>,
         ]}
       >
-        <p className="mb-4">Please enter your payment details below:</p>
+        <p className="mb-4">Enter your card details</p>
         <div className="flex flex-row space-x-4">
           <div className="w-full p-2 border rounded-md">
             <CardElement />

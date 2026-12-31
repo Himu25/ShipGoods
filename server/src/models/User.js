@@ -42,6 +42,7 @@ const userSchema = new mongoose.Schema({
       return this.role === "driver";
     },
   },
+  lastLoginAt: Date,
 });
 
 userSchema.index({ email: 1 }, {

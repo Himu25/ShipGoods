@@ -101,6 +101,21 @@ test("multiple email-free accounts, normalized login, JWT and customer bookings"
   await request("/auth/login", 200, { phone: "9876543212", password });
 });
 
+test("admins see who logged in and when; others cannot", async () => {
+  const phone = "9876543230";
+  await User.create({ name: "Login Watcher", password, phone: "+91" + phone, phoneLogin: true });
+  const admin = await request("/auth/login", 200, { phone: "+12025550100", password });
+  const find = async () => (await request("/admin/users", 200, undefined, admin.token)).users.find((u) => u.name === "Login Watcher");
+  await request("/auth/login", 401, { phone, password: "wrong" });
+  assert.equal((await find()).lastLoginAt, undefined);
+  const login = await request("/auth/login", 200, { phone, password });
+  const seen = await find();
+  assert.ok(Date.now() - new Date(seen.lastLoginAt) < 10000);
+  assert.deepEqual(Object.keys(seen).sort(), ["_id", "joinedAt", "lastLoginAt", "name", "role"]);
+  const response = await fetch(base + "/admin/users", { headers: { Authorization: "Bearer " + login.token } });
+  assert.equal(response.status, 403);
+});
+
 test("optional email is stored, validated and unique but cannot be used to sign in", async () => {
   const email = "optional@example.org";
   await request("/auth/signup", 201, { ...customer, phone: "9876543213", email: " Optional@example.org " });

@@ -37,6 +37,11 @@ body {
   font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
 }
 
+/* One lighter stroke for every line icon; :where() lets components override it. */
+:where(svg[stroke="currentColor"][stroke-width="2"]) {
+  stroke-width: 1.75;
+}
+
 .active {
   background-color: rgba(37, 99, 235, 0.1);
   border-radius: 0.375rem;

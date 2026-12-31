@@ -12,6 +12,7 @@ import {
 import { useSocket } from "@/context/SocketContext";
 import { VehicleArt, vehicles } from "./delivery/Vehicle";
 import RouteStops from "./delivery/RouteStops";
+import { formatDistance, formatFare, formatMinutes } from "@/utils/format";
 import s from "./Bookings.module.css";
 
 const states = {
@@ -35,10 +36,6 @@ const timeFormat = new Intl.DateTimeFormat("en-IN", {
   hour: "numeric",
   minute: "2-digit",
   hour12: true,
-});
-const fareFormat = new Intl.NumberFormat("en-IN", {
-  style: "currency",
-  currency: "INR",
 });
 
 function BookingTime({ value }) {
@@ -70,9 +67,8 @@ function BookingCard({ booking }) {
   const tracking = isActive(booking) && !scheduled;
   const action = tracking ? "Track booking" : "View details";
   const metrics = [
-    Number(distance) > 0 && Number(distance) + " km",
-    Number(duration) > 0 &&
-      Math.max(1, Math.round(Number(duration) / 60)) + " min",
+    Number(distance) > 0 && formatDistance(distance),
+    Number(duration) > 0 && formatMinutes(Number(duration) / 60),
   ].filter(Boolean);
 
   return (
@@ -110,7 +106,7 @@ function BookingCard({ booking }) {
       <footer className={s.footer}>
         <div>
           <strong>
-            {Number(price) > 0 ? fareFormat.format(price) : "Fare unavailable"}
+            {Number(price) > 0 ? formatFare(price) : "Fare unavailable"}
           </strong>
           {metrics.length > 0 && <p>{metrics.join(" · ")}</p>}
         </div>
